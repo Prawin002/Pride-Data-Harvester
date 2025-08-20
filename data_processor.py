@@ -28,27 +28,61 @@ class ERPDataProcessor:
             return pd.DataFrame()
     
     def create_excel_download(self, df: pd.DataFrame, vessel_type: str) -> Tuple[bytes, str]:
-        """Create Excel file for download with date formatting for specific columns"""
+        """Create Excel file for download with comprehensive formatting"""
         output = BytesIO()
         
         try:
-            # Use xlsxwriter for date formatting capabilities
+            # Use xlsxwriter for formatting capabilities
             with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
                 df.to_excel(writer, index=False, sheet_name='Sheet1')
                 
                 workbook = writer.book
                 worksheet = writer.sheets['Sheet1']
                 
-                # Create date format: mm/dd/yyyy hh:mm
-                date_format = workbook.add_format({'num_format': 'mm/dd/yyyy hh:mm'})
+                # Define formats
+                # Date format: mm/dd/yyyy hh:mm with borders
+                date_format = workbook.add_format({
+                    'num_format': 'mm/dd/yyyy hh:mm',
+                    'border': 1
+                })
                 
-                # Apply date formatting to specific columns
+                # Regular cell format with borders
+                cell_format = workbook.add_format({
+                    'border': 1
+                })
+                
+                # Header format: bold with borders
+                header_format = workbook.add_format({
+                    'bold': True,
+                    'border': 1
+                })
+                
+                # Apply header formatting to first row
+                for col_idx, col_name in enumerate(df.columns):
+                    worksheet.write(0, col_idx, col_name, header_format)
+                
+                # Apply formatting to data rows
                 date_columns = ['Report Date', 'UTC Date & Time']
                 
                 for col_idx, col_name in enumerate(df.columns):
                     if col_name in date_columns:
-                        # Apply date format to entire column (starting from row 1, skipping header)
-                        worksheet.set_column(col_idx, col_idx, None, date_format)
+                        # Apply date format to data cells (starting from row 1)
+                        for row_idx in range(1, len(df) + 1):
+                            worksheet.write(row_idx, col_idx, df.iloc[row_idx-1, col_idx], date_format)
+                    else:
+                        # Apply regular cell format to data cells
+                        for row_idx in range(1, len(df) + 1):
+                            worksheet.write(row_idx, col_idx, df.iloc[row_idx-1, col_idx], cell_format)
+                
+                # Auto-fit all columns
+                for col_idx, col_name in enumerate(df.columns):
+                    # Calculate column width based on content
+                    max_length = max(
+                        len(str(col_name)),  # Header length
+                        df.iloc[:, col_idx].astype(str).str.len().max() if not df.empty else 0  # Max data length
+                    )
+                    # Set column width with some padding
+                    worksheet.set_column(col_idx, col_idx, max_length + 2)
             
             filename = f"{vessel_type}_ERP_Processed.xlsx"
             return output.getvalue(), filename
