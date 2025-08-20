@@ -1,71 +1,109 @@
+
 import streamlit as st
-import os
+import hashlib
 from typing import Optional, Dict, Any
 
-class ReplitAuth:
-    """Authentication handler for Replit environment"""
+class CustomAuth:
+    """Custom authentication handler with developer-controlled users"""
     
-    def __init__(self, dev_mode: bool = False):
-        self.dev_mode = dev_mode
-        self.user_info = self._get_replit_user_info()
+    def __init__(self):
+        # Developer-defined users (you can add more users here)
+        self.users_db = {
+            "admin": {
+                "password_hash": self._hash_password("admin123"),
+                "name": "Administrator",
+                "email": "admin@company.com",
+                "role": "admin"
+            },
+            "user1": {
+                "password_hash": self._hash_password("user123"),
+                "name": "User One",
+                "email": "user1@company.com",
+                "role": "user"
+            },
+            "manager": {
+                "password_hash": self._hash_password("manager123"),
+                "name": "Manager",
+                "email": "manager@company.com",
+                "role": "manager"
+            }
+        }
+        
+        # Initialize session state for authentication
+        if 'authenticated' not in st.session_state:
+            st.session_state.authenticated = False
+        if 'current_user' not in st.session_state:
+            st.session_state.current_user = None
     
-    def _get_replit_user_info(self) -> Optional[Dict[str, Any]]:
-        """Extract user information from Replit environment variables"""
-        try:
-            # Development mode bypass
-            if self.dev_mode:
-                return {
-                    'id': 'dev-user',
-                    'name': 'Development User',
-                    'email': 'dev@example.com',
+    def _hash_password(self, password: str) -> str:
+        """Hash password using SHA256"""
+        return hashlib.sha256(password.encode()).hexdigest()
+    
+    def authenticate(self, username: str, password: str) -> bool:
+        """Authenticate user with username and password"""
+        if username in self.users_db:
+            user = self.users_db[username]
+            if user["password_hash"] == self._hash_password(password):
+                st.session_state.authenticated = True
+                st.session_state.current_user = {
+                    'username': username,
+                    'name': user['name'],
+                    'email': user['email'],
+                    'role': user['role'],
                     'authenticated': True
                 }
-            
-            # Check for Replit environment variables
-            replit_user_id = os.environ.get('REPLIT_AUTHORIZED_USER_ID')
-            replit_user_name = os.environ.get('REPLIT_AUTHORIZED_USER_NAME') 
-            replit_user_email = os.environ.get('REPLIT_AUTHORIZED_USER_EMAIL')
-            
-            if replit_user_id:
-                return {
-                    'id': replit_user_id,
-                    'name': replit_user_name or 'Replit User',
-                    'email': replit_user_email or '',
-                    'authenticated': True
-                }
-            return None
-        except Exception:
-            return None
+                return True
+        return False
     
     def is_authenticated(self) -> bool:
         """Check if user is authenticated"""
-        return self.user_info is not None and self.user_info.get('authenticated', False)
+        return st.session_state.get('authenticated', False)
     
     def get_user_info(self) -> Optional[Dict[str, Any]]:
         """Get authenticated user information"""
-        return self.user_info
+        if self.is_authenticated():
+            return st.session_state.get('current_user')
+        return None
+    
+    def show_login_form(self) -> None:
+        """Display login form"""
+        st.markdown("### 🔐 Login Required")
+        st.markdown("Please enter your credentials to access the ERP Data Processor")
+        
+        with st.form("login_form"):
+            col1, col2 = st.columns([1, 1])
+            
+            with col1:
+                username = st.text_input("Username", placeholder="Enter username")
+            
+            with col2:
+                password = st.text_input("Password", type="password", placeholder="Enter password")
+            
+            login_button = st.form_submit_button("Login", use_container_width=True)
+            
+            if login_button:
+                if username and password:
+                    if self.authenticate(username, password):
+                        st.success("✅ Login successful!")
+                        st.rerun()
+                    else:
+                        st.error("❌ Invalid username or password")
+                else:
+                    st.error("Please enter both username and password")
+        
+        # Show available demo credentials
+        with st.expander("🔍 Demo Credentials", expanded=False):
+            st.markdown("""
+            **Available demo accounts:**
+            - **admin** / admin123 (Administrator)
+            - **user1** / user123 (Regular User)  
+            - **manager** / manager123 (Manager)
+            """)
     
     def require_auth(self) -> bool:
         """Require authentication to continue. Returns True if authenticated."""
         if not self.is_authenticated():
-            st.error("🔒 Authentication Required")
-            st.info("This application requires authentication. Please ensure you're logged into Replit.")
-            
-            # Option to enable development mode
-            col1, col2 = st.columns([2, 1])
-            with col1:
-                st.markdown("""
-                **To use this application:**
-                1. Make sure you're signed into your Replit account
-                2. Run the application from your Replit workspace
-                3. The app will automatically detect your authentication
-                """)
-            
-            with col2:
-                if st.button("Enable Dev Mode", help="Bypass authentication for development"):
-                    st.session_state.auth = ReplitAuth(dev_mode=True)
-                    st.rerun()
-            
+            self.show_login_form()
             st.stop()
         return True
     
@@ -78,18 +116,14 @@ class ReplitAuth:
                     st.markdown("---")
                     st.markdown("👤 **User Info**")
                     st.write(f"**Name:** {user['name']}")
-                    if user.get('email'):
-                        st.write(f"**Email:** {user['email']}")
+                    st.write(f"**Username:** {user['username']}")
+                    st.write(f"**Email:** {user['email']}")
+                    st.write(f"**Role:** {user['role'].title()}")
+                    st.write(f"**Status:** ✅ Authenticated")
                     
-                    status_text = "✅ Authenticated"
-                    if self.dev_mode:
-                        status_text += " (Dev Mode)"
-                    st.write(f"**Status:** {status_text}")
-                    
-                    # Add logout option for dev mode
-                    if self.dev_mode:
-                        if st.button("Logout", key="logout_btn"):
-                            self.logout()
+                    # Logout button
+                    if st.button("🚪 Logout", key="logout_btn", use_container_width=True):
+                        self.logout()
         else:
             with st.sidebar:
                 st.markdown("---")
@@ -97,13 +131,26 @@ class ReplitAuth:
                 st.write("**Status:** ❌ Not Authenticated")
     
     def logout(self) -> None:
-        """Logout user (mainly for dev mode)"""
-        if 'auth' in st.session_state:
-            del st.session_state.auth
+        """Logout user"""
+        st.session_state.authenticated = False
+        st.session_state.current_user = None
+        st.success("Successfully logged out!")
         st.rerun()
+    
+    def add_user(self, username: str, password: str, name: str, email: str, role: str = "user") -> bool:
+        """Add new user (for developer use)"""
+        if username not in self.users_db:
+            self.users_db[username] = {
+                "password_hash": self._hash_password(password),
+                "name": name,
+                "email": email,
+                "role": role
+            }
+            return True
+        return False
 
-def init_auth() -> ReplitAuth:
+def init_auth() -> CustomAuth:
     """Initialize authentication system"""
     if 'auth' not in st.session_state:
-        st.session_state.auth = ReplitAuth()
+        st.session_state.auth = CustomAuth()
     return st.session_state.auth
