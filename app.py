@@ -49,13 +49,30 @@ def data_processing_page():
         selected_vessel = st.selectbox("Select Vessel Type", vessel_types)
     
     with col2:
-        # File uploader
-        uploaded_file = st.file_uploader("Upload Consumption.xlsx", type=["xlsx"])
+        # File uploader with error handling
+        try:
+            uploaded_file = st.file_uploader(
+                "Upload Consumption.xlsx", 
+                type=["xlsx"],
+                help="Maximum file size: 200MB"
+            )
+        except Exception as e:
+            st.error(f"File upload error: {e}")
+            uploaded_file = None
     
     if uploaded_file and selected_vessel:
-        # Read uploaded Excel file
+        # Read uploaded Excel file with enhanced error handling
         try:
-            consumption_df = pd.read_excel(uploaded_file)
+            # Check file size
+            if uploaded_file.size > 200 * 1024 * 1024:  # 200MB limit
+                st.error("File size exceeds 200MB limit. Please upload a smaller file.")
+                return
+            
+            # Reset file pointer to beginning
+            uploaded_file.seek(0)
+            
+            # Read Excel file
+            consumption_df = pd.read_excel(uploaded_file, engine='openpyxl')
             
             # Validate data
             if not st.session_state.data_processor.validate_data(consumption_df):
