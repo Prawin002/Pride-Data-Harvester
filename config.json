@@ -1,0 +1,64 @@
+{
+  "vessel_types": {
+    "Ultramax": {
+      "columns": [
+        "Report Date",
+        "Voyage Number",
+        "UTC Date & Time",
+        "Event",
+        "From Port",
+        "To Port",
+        "Steaming time (HRS)",
+        "Obs distance (NM)",
+        "Distance Travelled during HS (NM)",
+        "Time Spent at Anchorage (Hrs)",
+        "Time Spent at Drifting (Hrs)",
+        "Total cargo on board (MT)",
+        "AE LS MGO consumption (MT)",
+        "ME LS MGO consumption (MT)",
+        "BLR LS MGO consumption (MT)",
+        "AE VLSFO consumption (MT)",
+        "ME VLSFO consumption (MT)",
+        "BLR VLSFO consumption (MT)",
+        "Total Consumption LSMGO",
+        "Total Consumption VLSFO",
+        "ROB LS MGO",
+        "ROB VLSFO",
+        "Bunker Recvd LSMGO",
+        "Bunker Recvd HSMGO",
+        "Survey Correction LSMGO",
+        "Survey Correction VLSFO"
+      ]
+    },
+    "Capesize": {
+      "columns": [
+        "Report Date",
+        "Voyage Number",
+        "UTC Date & Time",
+        "Event",
+        "From Port",
+        "To Port",
+        "Steaming time (HRS)",
+        "Obs distance (NM)",
+        "Distance Travelled during HS (NM)",
+        "Time Spent at Anchorage (Hrs)",
+        "Time Spent at Drifting (Hrs)",
+        "Total cargo on board (MT)",
+        "AE LS MGO consumption (MT)",
+        "ME LS MGO consumption (MT)",
+        "BLR LS MGO consumption (MT)",
+        "AE HSFO consumption (MT)",
+        "ME HSFO consumption (MT)",
+        "BLR HSFO consumption (MT)",
+        "Total Consumption LSMGO",
+        "Total Consumption HSFO",
+        "ROB LS MGO",
+        "ROB HSFO",
+        "Bunker Recvd LSMGO",
+        "Bunker Recvd HSFO",
+        "Survey Correction LSMGO",
+        "Survey Correction HSFO"
+      ]
+    }
+  }
+}

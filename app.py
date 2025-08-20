@@ -1,0 +1,299 @@
+import streamlit as st
+import pandas as pd
+from vessel_config import VesselConfigManager
+from data_processor import ERPDataProcessor
+
+# Initialize session state
+if 'config_manager' not in st.session_state:
+    st.session_state.config_manager = VesselConfigManager()
+if 'data_processor' not in st.session_state:
+    st.session_state.data_processor = ERPDataProcessor()
+
+# Page configuration
+st.set_page_config(
+    page_title="Enhanced ERP Data Processor", 
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+def main_interface():
+    """Main application interface"""
+    st.title("Enhanced ERP Data Processor")
+    st.markdown("Process ERP data with configurable vessel-specific column mappings")
+    
+    # Sidebar for navigation
+    with st.sidebar:
+        st.header("Navigation")
+        page = st.radio("Select Page:", ["Data Processing", "Vessel Configuration"])
+    
+    if page == "Data Processing":
+        data_processing_page()
+    else:
+        vessel_configuration_page()
+
+def data_processing_page():
+    """Main data processing interface"""
+    st.header("Data Processing")
+    
+    # Get available vessel types
+    vessel_types = st.session_state.config_manager.get_vessel_types()
+    
+    if not vessel_types:
+        st.warning("No vessel types configured. Please add vessel types in the Configuration page.")
+        return
+    
+    # Vessel selection
+    col1, col2 = st.columns([1, 1])
+    
+    with col1:
+        selected_vessel = st.selectbox("Select Vessel Type", vessel_types)
+    
+    with col2:
+        # File uploader
+        uploaded_file = st.file_uploader("Upload Consumption.xlsx", type=["xlsx"])
+    
+    if uploaded_file and selected_vessel:
+        # Read uploaded Excel file
+        try:
+            consumption_df = pd.read_excel(uploaded_file)
+            
+            # Validate data
+            if not st.session_state.data_processor.validate_data(consumption_df):
+                return
+            
+            # Show data preview
+            with st.expander("📊 Data Preview", expanded=False):
+                st.session_state.data_processor.preview_data(consumption_df)
+            
+            # Get vessel-specific columns
+            vessel_columns = st.session_state.config_manager.get_vessel_columns(selected_vessel)
+            uploaded_columns = list(consumption_df.columns)
+            
+            # Check for missing and unmapped columns
+            missing_columns = st.session_state.config_manager.get_missing_columns(uploaded_columns, selected_vessel)
+            unmapped_columns = st.session_state.config_manager.get_unmapped_columns(uploaded_columns, selected_vessel)
+            
+            # Display column analysis
+            col1, col2, col3 = st.columns(3)
+            
+            with col1:
+                st.metric("Required Columns", len(vessel_columns))
+            with col2:
+                st.metric("Available Columns", len([col for col in vessel_columns if col in uploaded_columns]))
+            with col3:
+                st.metric("Unmapped Columns", len(unmapped_columns))
+            
+            # Show warnings for missing columns
+            if missing_columns:
+                st.warning(f"⚠️ Missing columns for {selected_vessel}: {', '.join(missing_columns)}")
+            
+            # Show unmapped columns with option to add them
+            if unmapped_columns:
+                with st.expander("🔍 Unmapped Columns Found", expanded=True):
+                    st.info(f"Found {len(unmapped_columns)} columns not mapped for {selected_vessel}")
+                    
+                    # Allow selection of additional columns
+                    additional_columns = st.multiselect(
+                        "Select additional columns to include:",
+                        unmapped_columns,
+                        help="These columns will be added to the processed data but not saved to vessel configuration"
+                    )
+                    
+                    # Option to permanently add columns to vessel configuration
+                    if additional_columns:
+                        if st.button("💾 Add selected columns to vessel configuration"):
+                            current_columns = vessel_columns + additional_columns
+                            if st.session_state.config_manager.update_vessel_columns(selected_vessel, current_columns):
+                                st.success(f"Added {len(additional_columns)} columns to {selected_vessel} configuration")
+                                st.rerun()
+                            else:
+                                st.error("Failed to update vessel configuration")
+            else:
+                additional_columns = []
+            
+            # Combine vessel columns with additional selected columns
+            final_columns = vessel_columns + additional_columns
+            available_final_columns = [col for col in final_columns if col in uploaded_columns]
+            
+            if available_final_columns:
+                # Process the data
+                processed_data = st.session_state.data_processor.process_data(consumption_df, available_final_columns)
+                
+                if not processed_data.empty:
+                    # Display processed data
+                    st.subheader(f"Processed ERP Data for {selected_vessel}")
+                    st.dataframe(processed_data, use_container_width=True)
+                    
+                    # Download section
+                    st.subheader("Download Processed Data")
+                    
+                    col1, col2 = st.columns([1, 1])
+                    
+                    with col1:
+                        # Create Excel download
+                        excel_data, filename = st.session_state.data_processor.create_excel_download(processed_data, selected_vessel)
+                        
+                        if excel_data:
+                            st.download_button(
+                                label=f"📥 Download {selected_vessel} ERP File",
+                                data=excel_data,
+                                file_name=filename,
+                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                use_container_width=True
+                            )
+                    
+                    with col2:
+                        # CSV download option
+                        csv_data = processed_data.to_csv(index=False)
+                        st.download_button(
+                            label=f"📄 Download as CSV",
+                            data=csv_data,
+                            file_name=f"{selected_vessel}_ERP_Processed.csv",
+                            mime="text/csv",
+                            use_container_width=True
+                        )
+            else:
+                st.error("No matching columns found between uploaded file and vessel configuration.")
+        
+        except Exception as e:
+            st.error(f"Error reading Excel file: {e}")
+
+def vessel_configuration_page():
+    """Vessel configuration management interface"""
+    st.header("Vessel Configuration Management")
+    
+    # Tabs for different configuration operations
+    tab1, tab2, tab3 = st.tabs(["📋 View Configurations", "➕ Add Vessel Type", "✏️ Edit Configurations"])
+    
+    with tab1:
+        view_configurations()
+    
+    with tab2:
+        add_vessel_type()
+    
+    with tab3:
+        edit_configurations()
+
+def view_configurations():
+    """Display current vessel configurations"""
+    st.subheader("Current Vessel Configurations")
+    
+    vessel_types = st.session_state.config_manager.get_vessel_types()
+    
+    if not vessel_types:
+        st.info("No vessel types configured yet.")
+        return
+    
+    for vessel_type in vessel_types:
+        with st.expander(f"🚢 {vessel_type}", expanded=False):
+            columns = st.session_state.config_manager.get_vessel_columns(vessel_type)
+            st.write(f"**Number of columns:** {len(columns)}")
+            
+            # Display columns in a nice format
+            if columns:
+                # Create columns display
+                cols_per_row = 3
+                for i in range(0, len(columns), cols_per_row):
+                    cols = st.columns(cols_per_row)
+                    for j, col in enumerate(columns[i:i+cols_per_row]):
+                        cols[j].write(f"• {col}")
+            else:
+                st.write("No columns configured.")
+
+def add_vessel_type():
+    """Interface to add new vessel type"""
+    st.subheader("Add New Vessel Type")
+    
+    # Form for adding new vessel type
+    with st.form("add_vessel_form"):
+        vessel_name = st.text_input("Vessel Type Name", placeholder="e.g., Panamax")
+        
+        st.write("**Column Configuration:**")
+        columns_text = st.text_area(
+            "Enter column names (one per line):",
+            height=200,
+            placeholder="Report Date\nVoyage Number\nUTC Date & Time\n..."
+        )
+        
+        submit_button = st.form_submit_button("Add Vessel Type")
+        
+        if submit_button:
+            if vessel_name and columns_text:
+                # Parse columns from text area
+                columns = [col.strip() for col in columns_text.split('\n') if col.strip()]
+                
+                if columns:
+                    # Check if vessel type already exists
+                    existing_types = st.session_state.config_manager.get_vessel_types()
+                    if vessel_name in existing_types:
+                        st.error(f"Vessel type '{vessel_name}' already exists.")
+                    else:
+                        # Add vessel type
+                        if st.session_state.config_manager.add_vessel_type(vessel_name, columns):
+                            st.success(f"Successfully added '{vessel_name}' with {len(columns)} columns.")
+                            st.rerun()
+                        else:
+                            st.error("Failed to add vessel type.")
+                else:
+                    st.error("Please enter at least one column name.")
+            else:
+                st.error("Please enter both vessel name and column names.")
+
+def edit_configurations():
+    """Interface to edit existing configurations"""
+    st.subheader("Edit Vessel Configurations")
+    
+    vessel_types = st.session_state.config_manager.get_vessel_types()
+    
+    if not vessel_types:
+        st.info("No vessel types configured yet.")
+        return
+    
+    selected_vessel = st.selectbox("Select vessel type to edit:", vessel_types)
+    
+    if selected_vessel:
+        current_columns = st.session_state.config_manager.get_vessel_columns(selected_vessel)
+        
+        # Form for editing
+        with st.form(f"edit_vessel_form_{selected_vessel}"):
+            st.write(f"**Editing: {selected_vessel}**")
+            
+            # Display current columns as editable text area
+            columns_text = '\n'.join(current_columns)
+            new_columns_text = st.text_area(
+                "Edit column names (one per line):",
+                value=columns_text,
+                height=200
+            )
+            
+            col1, col2 = st.columns([1, 1])
+            
+            with col1:
+                update_button = st.form_submit_button("Update Columns", type="primary")
+            
+            with col2:
+                delete_button = st.form_submit_button("Delete Vessel Type", type="secondary")
+            
+            if update_button:
+                # Parse new columns
+                new_columns = [col.strip() for col in new_columns_text.split('\n') if col.strip()]
+                
+                if new_columns:
+                    if st.session_state.config_manager.update_vessel_columns(selected_vessel, new_columns):
+                        st.success(f"Successfully updated '{selected_vessel}' configuration.")
+                        st.rerun()
+                    else:
+                        st.error("Failed to update vessel configuration.")
+                else:
+                    st.error("Please enter at least one column name.")
+            
+            if delete_button:
+                # Confirmation for deletion
+                if st.session_state.config_manager.delete_vessel_type(selected_vessel):
+                    st.success(f"Successfully deleted '{selected_vessel}' configuration.")
+                    st.rerun()
+                else:
+                    st.error("Failed to delete vessel configuration.")
+
+if __name__ == "__main__":
+    main_interface()
