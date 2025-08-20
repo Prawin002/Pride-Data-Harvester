@@ -28,12 +28,27 @@ class ERPDataProcessor:
             return pd.DataFrame()
     
     def create_excel_download(self, df: pd.DataFrame, vessel_type: str) -> Tuple[bytes, str]:
-        """Create Excel file for download with original formatting preserved"""
+        """Create Excel file for download with date formatting for specific columns"""
         output = BytesIO()
         
         try:
-            # Simple Excel export without any formatting changes
-            df.to_excel(output, index=False, engine='openpyxl')
+            # Use xlsxwriter for date formatting capabilities
+            with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+                df.to_excel(writer, index=False, sheet_name='Sheet1')
+                
+                workbook = writer.book
+                worksheet = writer.sheets['Sheet1']
+                
+                # Create date format: mm/dd/yyyy hh:mm
+                date_format = workbook.add_format({'num_format': 'mm/dd/yyyy hh:mm'})
+                
+                # Apply date formatting to specific columns
+                date_columns = ['Report Date', 'UTC Date & Time']
+                
+                for col_idx, col_name in enumerate(df.columns):
+                    if col_name in date_columns:
+                        # Apply date format to entire column (starting from row 1, skipping header)
+                        worksheet.set_column(col_idx, col_idx, None, date_format)
             
             filename = f"{vessel_type}_ERP_Processed.xlsx"
             return output.getvalue(), filename
