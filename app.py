@@ -2,10 +2,6 @@ import streamlit as st
 import pandas as pd
 from vessel_config import VesselConfigManager
 from data_processor import ERPDataProcessor
-from auth import init_auth
-
-# Initialize authentication
-auth = init_auth()
 
 # Initialize session state
 if 'config_manager' not in st.session_state:
@@ -22,9 +18,6 @@ st.set_page_config(
 
 def main_interface():
     """Main application interface"""
-    # Require authentication to access the app
-    auth.require_auth()
-    
     st.title("Enhanced ERP Data Processor")
     st.markdown("Process ERP data with configurable vessel-specific column mappings")
     
@@ -32,9 +25,6 @@ def main_interface():
     with st.sidebar:
         st.header("Navigation")
         page = st.radio("Select Page:", ["Data Processing", "Vessel Configuration"])
-        
-        # Show user information
-        auth.show_user_info()
     
     if page == "Data Processing":
         data_processing_page()
