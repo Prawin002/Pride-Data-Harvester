@@ -50,8 +50,17 @@ class ERPDataProcessor:
                 if max_row > 0 and max_col > 0:
                     worksheet.conditional_format(0, 0, max_row, max_col - 1,
                                                {'type': 'no_errors', 'format': bordered_wrap_format})
-                    # Set column width
-                    worksheet.set_column(0, max_col - 1, 20)
+                    
+                    # Auto-fit column widths based on content
+                    for idx, col in enumerate(df.columns):
+                        # Calculate the maximum width needed for this column
+                        max_width = max(
+                            len(str(col)),  # Header width
+                            df[col].astype(str).str.len().max() if not df[col].empty else 0  # Content width
+                        )
+                        # Set minimum width of 10 and maximum width of 50 for readability
+                        adjusted_width = min(max(max_width + 2, 10), 50)
+                        worksheet.set_column(idx, idx, adjusted_width)
             
             filename = f"{vessel_type}_ERP_Processed.xlsx"
             return output.getvalue(), filename
