@@ -45,14 +45,26 @@ class ERPDataProcessor:
                     'align': 'center'
                 })
                 
+                # Create date format
+                date_format = workbook.add_format({
+                    'border': 1,
+                    'text_wrap': True,
+                    'valign': 'top',
+                    'align': 'center',
+                    'num_format': 'dd/mm/yyyy'
+                })
+                
                 # Apply formatting to all cells
                 (max_row, max_col) = df.shape
                 if max_row > 0 and max_col > 0:
                     worksheet.conditional_format(0, 0, max_row, max_col - 1,
                                                {'type': 'no_errors', 'format': bordered_wrap_format})
                     
-                    # Auto-fit column widths based on content
+                    # Auto-fit column widths and apply date formatting
                     for idx, col in enumerate(df.columns):
+                        # Check if column contains date-related data
+                        is_date_column = any(keyword in col.lower() for keyword in ['date', 'time'])
+                        
                         # Calculate the maximum width needed for this column
                         max_width = max(
                             len(str(col)),  # Header width
@@ -60,7 +72,12 @@ class ERPDataProcessor:
                         )
                         # Set minimum width of 10 and maximum width of 50 for readability
                         adjusted_width = min(max(max_width + 2, 10), 50)
-                        worksheet.set_column(idx, idx, adjusted_width)
+                        
+                        # Apply date formatting to date columns
+                        if is_date_column and max_row > 0:
+                            worksheet.set_column(idx, idx, adjusted_width, date_format)
+                        else:
+                            worksheet.set_column(idx, idx, adjusted_width)
             
             filename = f"{vessel_type}_ERP_Processed.xlsx"
             return output.getvalue(), filename
