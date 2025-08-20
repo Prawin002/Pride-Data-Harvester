@@ -4,6 +4,12 @@
 
 The Enhanced ERP Data Processor is a Streamlit-based web application designed to process Enterprise Resource Planning (ERP) data for maritime vessel operations. The application allows users to upload Excel files containing vessel consumption data and process them based on configurable vessel-specific column mappings. It supports different vessel types (Ultramax, Capesize) with their unique data structures and provides functionality to filter, process, and export the data in formatted Excel files.
 
+**Recent Updates (Aug 2025):**
+- Added Replit Authentication system with automatic user detection
+- Implemented comprehensive data cleaning for Arrow compatibility and Excel export
+- Fixed NaN/INF value handling in Excel exports with proper formatting
+- Enhanced error handling for mixed data types in columns
+
 ## User Preferences
 
 Preferred communication style: Simple, everyday language.
