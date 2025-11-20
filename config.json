@@ -1,6 +1,28 @@
 {
   "vessel_types": {
-    "Ultramax": {
+    "Navtor Ultramax": {
+      "columns": [
+        "Report From",
+        "Report To",
+        "Type",
+        "Timezone",
+        "Report Period",
+        "Voyage Number",
+        "Cargo Quantity",
+        "Log Dist.",
+        "ME (MT) HFO",
+        "DG (MT) HFO",
+        "Aux. Boiler (MT) HFO",
+        "ME (MT) MGO",
+        "DG (MT) MGO",
+        "Aux. Boiler (MT) MGO",
+        "Total (MT) HFO",
+        "Total (MT) MGO",
+        "Fuel Stock (MT) HFO",
+        "Fuel Stock (MT) MGO"
+      ]
+    },
+    "Ultramax Shippalm V2": {
       "columns": [
         "Report Date",
         "Voyage Number",
@@ -30,7 +52,7 @@
         "Survey Correction VLSFO"
       ]
     },
-    "Capesize": {
+    "Capesize Shippalm V2": {
       "columns": [
         "Report Date",
         "Voyage Number",
@@ -58,6 +80,41 @@
         "Bunker Recvd HSFO",
         "Survey Correction LSMGO",
         "Survey Correction HSFO"
+      ]
+    },
+    "Ultramax Shippalm V2 DNV": {
+      "columns": [
+        "Report Date",
+        "UTC Date & Time",
+        "Event",
+        "From Port",
+        "To Port",
+        "Time lapsed from last report(hrs)",
+        "Steaming time (HRS)",
+        "Obs distance (NM)",
+        "Distance Travelled during HS (NM)",
+        "Time Spent at Anchorage (Hrs)",
+        "Total cargo on board (MT)",
+        "Latitude",
+        "LatitudeSecond",
+        "LatitudeDirection",
+        "Longitude",
+        "LongitudeSecond",
+        "LongitudeDirection",
+        "AE LS MGO consumption (MT)",
+        "ME LS MGO consumption (MT)",
+        "BLR LS MGO consumption (MT)",
+        "AE VLSFO consumption (MT)",
+        "ME VLSFO consumption (MT)",
+        "BLR VLSFO consumption (MT)",
+        "Total Consumption LSMGO",
+        "Total Consumption VLSFO",
+        "ROB LS MGO",
+        "ROB VLSFO",
+        "Bunker Recvd LSMGO",
+        "Bunker Recvd HSMGO",
+        "Survey Correction LSMGO",
+        "Survey Correction VLSFO"
       ]
     }
   }
