@@ -52,8 +52,8 @@ def data_processing_page():
         # File uploader with error handling
         try:
             uploaded_file = st.file_uploader(
-                "Upload Consumption.xlsx", 
-                type=["xlsx"],
+                "Upload Consumption.xlsx or .xls", 
+                type=["xlsx", "xls"],
                 help="Maximum file size: 200MB"
             )
         except Exception as e:
@@ -71,8 +71,11 @@ def data_processing_page():
             # Reset file pointer to beginning
             uploaded_file.seek(0)
             
+            # Determine engine based on file extension
+            engine = 'openpyxl' if uploaded_file.name.endswith('.xlsx') else 'xlrd'
+            
             # Read Excel file
-            consumption_df = pd.read_excel(uploaded_file, engine='openpyxl')
+            consumption_df = pd.read_excel(uploaded_file, engine=engine)
             
             # Validate data
             if not st.session_state.data_processor.validate_data(consumption_df):
