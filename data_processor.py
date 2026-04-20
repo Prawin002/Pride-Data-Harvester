@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 import streamlit as st
 from io import BytesIO
-from typing import List, Tuple, Optional
+from typing import List, Tuple, Optional, Dict
 import xlsxwriter
 
 class ERPDataProcessor:
@@ -140,6 +140,71 @@ class ERPDataProcessor:
             st.error(f"Error creating Excel file: {e}")
             return b"", ""
     
+    def create_multi_sheet_excel_download(self, sheets: Dict[str, pd.DataFrame], vessel_type: str) -> Tuple[bytes, str]:
+        """Create a single Excel workbook with multiple sheets, one per processed sheet"""
+        output = BytesIO()
+        
+        try:
+            with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+                workbook = writer.book
+                
+                date_format = workbook.add_format({
+                    'num_format': 'mm/dd/yyyy hh:mm',
+                    'border': 1,
+                    'text_wrap': True,
+                    'valign': 'top'
+                })
+                cell_format = workbook.add_format({
+                    'border': 1,
+                    'text_wrap': True,
+                    'valign': 'top'
+                })
+                header_format = workbook.add_format({
+                    'bold': True,
+                    'border': 1,
+                    'text_wrap': True,
+                    'valign': 'top'
+                })
+                
+                date_columns = ['Report Date', 'UTC Date & Time']
+                
+                for sheet_name, df in sheets.items():
+                    df_clean = self._prepare_for_excel(df)
+                    
+                    # Truncate sheet name to Excel's 31-char limit
+                    safe_sheet_name = sheet_name[:31]
+                    
+                    df_clean.to_excel(writer, index=False, sheet_name=safe_sheet_name)
+                    worksheet = writer.sheets[safe_sheet_name]
+                    
+                    # Apply header formatting
+                    for col_idx, col_name in enumerate(df_clean.columns):
+                        worksheet.write(0, col_idx, col_name, header_format)
+                    
+                    # Apply cell formatting
+                    for col_idx, col_name in enumerate(df_clean.columns):
+                        fmt = date_format if col_name in date_columns else cell_format
+                        for row_idx in range(1, len(df_clean) + 1):
+                            cell_value = df_clean.iloc[row_idx - 1, col_idx]
+                            if pd.isna(cell_value) or str(cell_value).lower() in ['nan', 'inf', '-inf']:
+                                cell_value = ''
+                            worksheet.write(row_idx, col_idx, cell_value, fmt)
+                    
+                    # Auto-fit columns
+                    for col_idx, col_name in enumerate(df_clean.columns):
+                        max_length = max(
+                            len(str(col_name)),
+                            df_clean.iloc[:, col_idx].astype(str).str.len().max() if not df_clean.empty else 0
+                        )
+                        worksheet.set_column(col_idx, col_idx, min(max_length + 2, 50))
+            
+            filename = f"{vessel_type}_ERP_Processed.xlsx"
+            return output.getvalue(), filename
+        
+        except Exception as e:
+            st.error(f"Error creating Excel file: {e}")
+            return b"", ""
+
     def _prepare_for_excel(self, df: pd.DataFrame) -> pd.DataFrame:
         """Prepare dataframe specifically for Excel export by handling problematic values"""
         df_excel = df.copy()

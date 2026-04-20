@@ -78,31 +78,48 @@ def data_processing_page():
             excel_file = pd.ExcelFile(uploaded_file, engine=engine)
             sheet_names = excel_file.sheet_names
             
-            if len(sheet_names) > 1:
-                selected_sheet = st.selectbox(
-                    "Select Sheet to Process",
-                    sheet_names,
-                    help="Choose which sheet from the workbook to process"
-                )
+            # Sheet selection
+            if len(sheet_names) == 1:
+                selected_sheets = sheet_names
+                st.info(f"Sheet: **{selected_sheets[0]}**")
             else:
-                selected_sheet = sheet_names[0]
-                st.info(f"Sheet: **{selected_sheet}**")
+                select_all = st.checkbox("Select All Sheets", value=False)
+                if select_all:
+                    selected_sheets = sheet_names
+                    st.multiselect(
+                        "Sheets to Process",
+                        sheet_names,
+                        default=sheet_names,
+                        disabled=True,
+                        help="All sheets selected"
+                    )
+                else:
+                    selected_sheets = st.multiselect(
+                        "Select Sheets to Process",
+                        sheet_names,
+                        default=[sheet_names[0]],
+                        help="Choose one or more sheets to process. Each sheet will become a tab in the output file."
+                    )
             
-            # Reset file pointer and read the selected sheet
-            uploaded_file.seek(0)
-            consumption_df = pd.read_excel(uploaded_file, sheet_name=selected_sheet, engine=engine)
-            
-            # Validate data
-            if not st.session_state.data_processor.validate_data(consumption_df):
+            if not selected_sheets:
+                st.warning("Please select at least one sheet to process.")
                 return
             
-            # Show data preview
-            with st.expander("📊 Data Preview", expanded=False):
-                st.session_state.data_processor.preview_data(consumption_df)
+            # Read the first selected sheet to get column info for configuration
+            uploaded_file.seek(0)
+            first_sheet_df = pd.read_excel(uploaded_file, sheet_name=selected_sheets[0], engine=engine)
             
-            # Get vessel-specific columns
+            # Validate first sheet
+            if not st.session_state.data_processor.validate_data(first_sheet_df):
+                return
+            
+            # Show data preview of first sheet
+            with st.expander(f"📊 Data Preview ({selected_sheets[0]})", expanded=False):
+                st.session_state.data_processor.preview_data(first_sheet_df)
+            
+            # Get vessel-specific columns (based on first sheet structure)
             vessel_columns = st.session_state.config_manager.get_vessel_columns(selected_vessel)
-            uploaded_columns = list(consumption_df.columns)
+            uploaded_columns = list(first_sheet_df.columns)
             
             # Check for missing and unmapped columns
             missing_columns = st.session_state.config_manager.get_missing_columns(uploaded_columns, selected_vessel)
@@ -127,14 +144,12 @@ def data_processing_page():
                 with st.expander("🔍 Unmapped Columns Found", expanded=True):
                     st.info(f"Found {len(unmapped_columns)} columns not mapped for {selected_vessel}")
                     
-                    # Allow selection of additional columns
                     additional_columns = st.multiselect(
                         "Select additional columns to include:",
                         unmapped_columns,
                         help="These columns will be added to the processed data but not saved to vessel configuration"
                     )
                     
-                    # Option to permanently add columns to vessel configuration
                     if additional_columns:
                         if st.button("💾 Add selected columns to vessel configuration"):
                             current_columns = vessel_columns + additional_columns
@@ -150,45 +165,68 @@ def data_processing_page():
             final_columns = vessel_columns + additional_columns
             available_final_columns = [col for col in final_columns if col in uploaded_columns]
             
-            if available_final_columns:
-                # Process the data
-                processed_data = st.session_state.data_processor.process_data(consumption_df, available_final_columns)
-                
-                if not processed_data.empty:
-                    # Display processed data
-                    st.subheader(f"Processed ERP Data for {selected_vessel}")
-                    st.dataframe(processed_data, use_container_width=True)
-                    
-                    # Download section
-                    st.subheader("Download Processed Data")
-                    
-                    col1, col2 = st.columns([1, 1])
-                    
-                    with col1:
-                        # Create Excel download
-                        excel_data, filename = st.session_state.data_processor.create_excel_download(processed_data, selected_vessel)
-                        
-                        if excel_data:
-                            st.download_button(
-                                label=f"📥 Download {selected_vessel} ERP File",
-                                data=excel_data,
-                                file_name=filename,
-                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                use_container_width=True
-                            )
-                    
-                    with col2:
-                        # CSV download option
-                        csv_data = processed_data.to_csv(index=False)
-                        st.download_button(
-                            label=f"📄 Download as CSV",
-                            data=csv_data,
-                            file_name=f"{selected_vessel}_ERP_Processed.csv",
-                            mime="text/csv",
-                            use_container_width=True
-                        )
-            else:
+            if not available_final_columns:
                 st.error("No matching columns found between uploaded file and vessel configuration.")
+                return
+            
+            # Process all selected sheets
+            processed_sheets = {}
+            for sheet in selected_sheets:
+                uploaded_file.seek(0)
+                sheet_df = pd.read_excel(uploaded_file, sheet_name=sheet, engine=engine)
+                sheet_cols = [col for col in available_final_columns if col in sheet_df.columns]
+                if sheet_cols:
+                    processed_sheets[sheet] = st.session_state.data_processor.process_data(sheet_df, sheet_cols)
+            
+            if not processed_sheets:
+                st.error("No data could be processed from the selected sheets.")
+                return
+            
+            # Display processed data (show each sheet in a tab)
+            st.subheader(f"Processed ERP Data for {selected_vessel}")
+            
+            if len(processed_sheets) == 1:
+                sheet_name, sheet_data = next(iter(processed_sheets.items()))
+                st.caption(f"Sheet: {sheet_name}")
+                st.dataframe(sheet_data, use_container_width=True)
+            else:
+                preview_tabs = st.tabs(list(processed_sheets.keys()))
+                for tab, (sheet_name, sheet_data) in zip(preview_tabs, processed_sheets.items()):
+                    with tab:
+                        st.dataframe(sheet_data, use_container_width=True)
+            
+            # Download section
+            st.subheader("Download Processed Data")
+            
+            col1, col2 = st.columns([1, 1])
+            
+            with col1:
+                excel_data, filename = st.session_state.data_processor.create_multi_sheet_excel_download(
+                    processed_sheets, selected_vessel
+                )
+                if excel_data:
+                    st.download_button(
+                        label=f"📥 Download {selected_vessel} ERP File",
+                        data=excel_data,
+                        file_name=filename,
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True
+                    )
+            
+            with col2:
+                # For CSV, combine all sheets into one
+                combined_df = pd.concat(
+                    [df.assign(Sheet=name) for name, df in processed_sheets.items()],
+                    ignore_index=True
+                )
+                csv_data = combined_df.to_csv(index=False)
+                st.download_button(
+                    label=f"📄 Download as CSV",
+                    data=csv_data,
+                    file_name=f"{selected_vessel}_ERP_Processed.csv",
+                    mime="text/csv",
+                    use_container_width=True
+                )
         
         except Exception as e:
             st.error(f"Error reading Excel file: {e}")
