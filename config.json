@@ -114,7 +114,8 @@
         "Bunker Recvd LSMGO",
         "Bunker Recvd HSMGO",
         "Survey Correction LSMGO",
-        "Survey Correction VLSFO"
+        "Survey Correction VLSFO",
+        "Cargo Activity"
       ]
     }
   }

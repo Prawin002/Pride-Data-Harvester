@@ -74,8 +74,23 @@ def data_processing_page():
             # Determine engine based on file extension
             engine = 'openpyxl' if uploaded_file.name.endswith('.xlsx') else 'xlrd'
             
-            # Read Excel file
-            consumption_df = pd.read_excel(uploaded_file, engine=engine)
+            # List available sheets
+            excel_file = pd.ExcelFile(uploaded_file, engine=engine)
+            sheet_names = excel_file.sheet_names
+            
+            if len(sheet_names) > 1:
+                selected_sheet = st.selectbox(
+                    "Select Sheet to Process",
+                    sheet_names,
+                    help="Choose which sheet from the workbook to process"
+                )
+            else:
+                selected_sheet = sheet_names[0]
+                st.info(f"Sheet: **{selected_sheet}**")
+            
+            # Reset file pointer and read the selected sheet
+            uploaded_file.seek(0)
+            consumption_df = pd.read_excel(uploaded_file, sheet_name=selected_sheet, engine=engine)
             
             # Validate data
             if not st.session_state.data_processor.validate_data(consumption_df):
