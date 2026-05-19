@@ -1,5 +1,7 @@
 import streamlit as st
 import pandas as pd
+import zipfile
+from io import BytesIO
 from vessel_config import VesselConfigManager
 from data_processor import ERPDataProcessor
 
@@ -24,10 +26,12 @@ def main_interface():
     # Sidebar for navigation
     with st.sidebar:
         st.header("Navigation")
-        page = st.radio("Select Page:", ["Data Processing", "Vessel Configuration"])
+        page = st.radio("Select Page:", ["Data Processing", "Excel Tools", "Vessel Configuration"])
     
     if page == "Data Processing":
         data_processing_page()
+    elif page == "Excel Tools":
+        excel_tools_page()
     else:
         vessel_configuration_page()
 
@@ -367,6 +371,189 @@ def edit_configurations():
                     st.rerun()
                 else:
                     st.error("Failed to delete vessel configuration.")
+
+def excel_tools_page():
+    """Excel utility tools: merge workbooks and split workbooks"""
+    st.header("Excel Tools")
+    
+    tab1, tab2 = st.tabs(["🔗 Merge Workbooks", "✂️ Split Workbook"])
+    
+    with tab1:
+        merge_workbooks_tab()
+    
+    with tab2:
+        split_workbook_tab()
+
+
+def merge_workbooks_tab():
+    """Upload multiple Excel workbooks and combine all sheets into one file"""
+    st.subheader("Merge Multiple Workbooks into One")
+    st.markdown("Upload two or more Excel files. Every sheet from each file will be combined into a single output workbook.")
+    
+    uploaded_files = st.file_uploader(
+        "Upload Excel files to merge",
+        type=["xlsx", "xls"],
+        accept_multiple_files=True,
+        help="Select two or more Excel files. Sheets with duplicate names will have a suffix added automatically."
+    )
+    
+    if not uploaded_files:
+        st.info("Upload at least two Excel files to get started.")
+        return
+    
+    if len(uploaded_files) < 2:
+        st.warning("Please upload at least two files to merge.")
+        return
+    
+    st.success(f"{len(uploaded_files)} files ready to merge.")
+    
+    # Preview sheets from each file
+    with st.expander("Preview sheet names per file", expanded=False):
+        for f in uploaded_files:
+            engine = 'openpyxl' if f.name.endswith('.xlsx') else 'xlrd'
+            f.seek(0)
+            xf = pd.ExcelFile(f, engine=engine)
+            st.write(f"**{f.name}** — sheets: {', '.join(xf.sheet_names)}")
+    
+    output_name = st.text_input("Output file name", value="Merged_Workbook.xlsx")
+    if not output_name.endswith('.xlsx'):
+        output_name += '.xlsx'
+    
+    if st.button("Merge Files", type="primary"):
+        output = BytesIO()
+        seen_names = {}
+        
+        try:
+            with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+                for f in uploaded_files:
+                    engine = 'openpyxl' if f.name.endswith('.xlsx') else 'xlrd'
+                    f.seek(0)
+                    xf = pd.ExcelFile(f, engine=engine)
+                    
+                    for sheet in xf.sheet_names:
+                        base = sheet[:28]
+                        if base in seen_names:
+                            seen_names[base] += 1
+                            safe_name = f"{base}_{seen_names[base]}"
+                        else:
+                            seen_names[base] = 0
+                            safe_name = base
+                        
+                        f.seek(0)
+                        df = pd.read_excel(f, sheet_name=sheet, engine=engine)
+                        df.to_excel(writer, sheet_name=safe_name, index=False)
+            
+            st.download_button(
+                label="📥 Download Merged Workbook",
+                data=output.getvalue(),
+                file_name=output_name,
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True
+            )
+            st.success(f"Merged {sum(1 for f in uploaded_files for _ in pd.ExcelFile(f, engine='openpyxl' if f.name.endswith('.xlsx') else 'xlrd').sheet_names)} sheets into one workbook.")
+        except Exception as e:
+            st.error(f"Error merging files: {e}")
+
+
+def split_workbook_tab():
+    """Upload one multi-sheet workbook and split selected sheets into separate Excel files in a ZIP"""
+    st.subheader("Split a Workbook into Separate Files")
+    st.markdown(
+        "Upload a multi-sheet Excel file. Choose which sheets (or a range) to extract. "
+        "Each selected sheet is saved as its own Excel file, and everything is bundled into a single ZIP download."
+    )
+    
+    uploaded_file = st.file_uploader(
+        "Upload Excel workbook to split",
+        type=["xlsx", "xls"],
+        key="split_uploader",
+        help="Upload the workbook you want to split."
+    )
+    
+    if not uploaded_file:
+        st.info("Upload an Excel workbook to get started.")
+        return
+    
+    engine = 'openpyxl' if uploaded_file.name.endswith('.xlsx') else 'xlrd'
+    uploaded_file.seek(0)
+    xf = pd.ExcelFile(uploaded_file, engine=engine)
+    sheet_names = xf.sheet_names
+    
+    if len(sheet_names) < 2:
+        st.warning("This workbook only has one sheet — nothing to split.")
+        return
+    
+    st.write(f"Found **{len(sheet_names)} sheets** in the workbook.")
+    
+    # Selection method
+    selection_mode = st.radio(
+        "Sheet selection method",
+        ["Pick sheets individually", "Select by range"],
+        horizontal=True
+    )
+    
+    if selection_mode == "Pick sheets individually":
+        select_all = st.checkbox("Select all sheets", value=False)
+        if select_all:
+            selected_sheets = sheet_names
+            st.multiselect("Sheets to split", sheet_names, default=sheet_names, disabled=True)
+        else:
+            selected_sheets = st.multiselect(
+                "Sheets to split",
+                sheet_names,
+                default=sheet_names[:2],
+                help="Select the sheets you want to extract as individual files."
+            )
+    else:
+        col1, col2 = st.columns(2)
+        with col1:
+            from_sheet = st.selectbox("From sheet", sheet_names, index=0)
+        with col2:
+            from_idx = sheet_names.index(from_sheet)
+            to_sheet = st.selectbox(
+                "To sheet",
+                sheet_names[from_idx:],
+                index=len(sheet_names[from_idx:]) - 1
+            )
+        to_idx = sheet_names.index(to_sheet)
+        selected_sheets = sheet_names[from_idx: to_idx + 1]
+        st.info(f"Range covers **{len(selected_sheets)} sheet(s)**: {', '.join(selected_sheets)}")
+    
+    if not selected_sheets:
+        st.warning("Please select at least one sheet.")
+        return
+    
+    zip_name = st.text_input("ZIP file name", value="Split_Sheets.zip")
+    if not zip_name.endswith('.zip'):
+        zip_name += '.zip'
+    
+    if st.button("Split & Download ZIP", type="primary"):
+        zip_buffer = BytesIO()
+        
+        try:
+            with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+                for sheet in selected_sheets:
+                    uploaded_file.seek(0)
+                    df = pd.read_excel(uploaded_file, sheet_name=sheet, engine=engine)
+                    
+                    sheet_buffer = BytesIO()
+                    with pd.ExcelWriter(sheet_buffer, engine='xlsxwriter') as writer:
+                        df.to_excel(writer, sheet_name=sheet[:31], index=False)
+                    
+                    safe_filename = "".join(c if c.isalnum() or c in (' ', '-', '_') else '_' for c in sheet)
+                    zf.writestr(f"{safe_filename}.xlsx", sheet_buffer.getvalue())
+            
+            st.download_button(
+                label="📥 Download ZIP",
+                data=zip_buffer.getvalue(),
+                file_name=zip_name,
+                mime="application/zip",
+                use_container_width=True
+            )
+            st.success(f"Split {len(selected_sheets)} sheets into individual Excel files inside the ZIP.")
+        except Exception as e:
+            st.error(f"Error splitting workbook: {e}")
+
 
 if __name__ == "__main__":
     main_interface()
