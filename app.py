@@ -13,14 +13,14 @@ if 'data_processor' not in st.session_state:
 
 # Page configuration
 st.set_page_config(
-    page_title="Enhanced ERP Data Processor", 
+    page_title="Pride Data Harvester", 
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
 def main_interface():
     """Main application interface"""
-    st.title("Enhanced ERP Data Processor")
+    st.title("Pride Data Harvester")
     st.markdown("Process ERP data with configurable vessel-specific column mappings")
     
     # Sidebar for navigation
