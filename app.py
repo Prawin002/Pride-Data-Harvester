@@ -398,20 +398,103 @@ def excel_tools_page():
         split_workbook_tab()
 
 
+def create_csv_parts_zip(dataframe, original_filename, rows_per_file):
+    """Create a ZIP containing CSV parts split by a maximum number of data rows."""
+    if rows_per_file < 1:
+        raise ValueError("Rows per file must be at least 1.")
+
+    base_name = original_filename.rsplit(".", 1)[0]
+    safe_base_name = "".join(
+        char if char.isalnum() or char in (" ", "-", "_") else "_"
+        for char in base_name
+    ).strip() or "Split_CSV"
+
+    zip_buffer = BytesIO()
+    part_count = 0
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
+        for part_count, start in enumerate(range(0, len(dataframe), rows_per_file), start=1):
+            chunk = dataframe.iloc[start:start + rows_per_file]
+            zip_file.writestr(
+                f"{safe_base_name}_part_{part_count:03d}.csv",
+                chunk.to_csv(index=False, encoding="utf-8-sig")
+            )
+
+    return zip_buffer.getvalue(), part_count
+
+
+def create_merged_workbook(uploaded_files):
+    """Combine uploaded workbook sheets and CSV tables into one Excel workbook."""
+    output = BytesIO()
+    used_sheet_names = set()
+    merged_sheet_count = 0
+
+    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+        for uploaded_file in uploaded_files:
+            if uploaded_file.name.lower().endswith(".csv"):
+                uploaded_file.seek(0)
+                source_sheets = [
+                    (
+                        uploaded_file.name.rsplit(".", 1)[0] or "CSV Data",
+                        pd.read_csv(uploaded_file, encoding="utf-8-sig")
+                    )
+                ]
+            else:
+                engine = (
+                    "openpyxl"
+                    if uploaded_file.name.lower().endswith(".xlsx")
+                    else "xlrd"
+                )
+                uploaded_file.seek(0)
+                excel_file = pd.ExcelFile(uploaded_file, engine=engine)
+                source_sheets = []
+                for sheet_name in excel_file.sheet_names:
+                    uploaded_file.seek(0)
+                    source_sheets.append(
+                        (
+                            sheet_name,
+                            pd.read_excel(
+                                uploaded_file,
+                                sheet_name=sheet_name,
+                                engine=engine
+                            )
+                        )
+                    )
+
+            for sheet_name, dataframe in source_sheets:
+                base = "".join(
+                    char if char.isalnum() or char in (" ", "-", "_") else "_"
+                    for char in sheet_name
+                ).strip()[:28] or "Data"
+                safe_name = base
+                suffix = 1
+                while safe_name in used_sheet_names:
+                    suffix_text = f"_{suffix}"
+                    safe_name = f"{base[:31 - len(suffix_text)]}{suffix_text}"
+                    suffix += 1
+                used_sheet_names.add(safe_name)
+                dataframe.to_excel(writer, sheet_name=safe_name, index=False)
+                merged_sheet_count += 1
+
+    return output.getvalue(), merged_sheet_count
+
+
 def merge_workbooks_tab():
-    """Upload multiple Excel workbooks and combine all sheets into one file"""
+    """Upload Excel workbooks and CSV files and combine their data into one workbook."""
     st.subheader("Merge Multiple Workbooks into One")
-    st.markdown("Upload two or more Excel files. Every sheet from each file will be combined into a single output workbook.")
+    st.markdown(
+        "Upload two or more Excel or CSV files. Every Excel sheet and each CSV table "
+        "will be combined into a single output workbook."
+    )
     
     uploaded_files = st.file_uploader(
-        "Upload Excel files to merge",
-        type=["xlsx", "xls"],
+        "Upload files to merge (.xlsx, .xls, or .csv)",
+        type=["xlsx", "xls", "csv"],
         accept_multiple_files=True,
-        help="Select two or more Excel files. Sheets with duplicate names will have a suffix added automatically."
+        help="Select two or more files. CSV files are added as worksheets; duplicate worksheet names receive a suffix."
     )
     
     if not uploaded_files:
-        st.info("Upload at least two Excel files to get started.")
+        st.info("Upload at least two files to get started.")
         return
     
     if len(uploaded_files) < 2:
@@ -423,47 +506,31 @@ def merge_workbooks_tab():
     # Preview sheets from each file
     with st.expander("Preview sheet names per file", expanded=False):
         for f in uploaded_files:
-            engine = 'openpyxl' if f.name.endswith('.xlsx') else 'xlrd'
-            f.seek(0)
-            xf = pd.ExcelFile(f, engine=engine)
-            st.write(f"**{f.name}** — sheets: {', '.join(xf.sheet_names)}")
+            if f.name.lower().endswith(".csv"):
+                csv_sheet_name = f.name.rsplit(".", 1)[0] or "CSV Data"
+                st.write(f"**{f.name}** — CSV table will be added as sheet: {csv_sheet_name}")
+            else:
+                engine = 'openpyxl' if f.name.lower().endswith('.xlsx') else 'xlrd'
+                f.seek(0)
+                xf = pd.ExcelFile(f, engine=engine)
+                st.write(f"**{f.name}** — sheets: {', '.join(xf.sheet_names)}")
     
     output_name = st.text_input("Output file name", value="Merged_Workbook.xlsx")
     if not output_name.endswith('.xlsx'):
         output_name += '.xlsx'
     
     if st.button("Merge Files", type="primary"):
-        output = BytesIO()
-        seen_names = {}
-        
         try:
-            with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-                for f in uploaded_files:
-                    engine = 'openpyxl' if f.name.endswith('.xlsx') else 'xlrd'
-                    f.seek(0)
-                    xf = pd.ExcelFile(f, engine=engine)
-                    
-                    for sheet in xf.sheet_names:
-                        base = sheet[:28]
-                        if base in seen_names:
-                            seen_names[base] += 1
-                            safe_name = f"{base}_{seen_names[base]}"
-                        else:
-                            seen_names[base] = 0
-                            safe_name = base
-                        
-                        f.seek(0)
-                        df = pd.read_excel(f, sheet_name=sheet, engine=engine)
-                        df.to_excel(writer, sheet_name=safe_name, index=False)
+            merged_data, merged_sheet_count = create_merged_workbook(uploaded_files)
             
             st.download_button(
                 label="📥 Download Merged Workbook",
-                data=output.getvalue(),
+                data=merged_data,
                 file_name=output_name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 use_container_width=True
             )
-            st.success(f"Merged {sum(1 for f in uploaded_files for _ in pd.ExcelFile(f, engine='openpyxl' if f.name.endswith('.xlsx') else 'xlrd').sheet_names)} sheets into one workbook.")
+            st.success(f"Merged {merged_sheet_count} sheets into one workbook.")
         except Exception as e:
             st.error(f"Error merging files: {e}")
 
@@ -473,21 +540,71 @@ def split_workbook_tab():
     st.subheader("Split a Workbook into Separate Files")
     st.markdown(
         "Upload a multi-sheet Excel file. Choose which sheets (or a range) to extract. "
-        "Each selected sheet is saved as its own Excel file, and everything is bundled into a single ZIP download."
+        "Each selected sheet is saved as its own Excel file. For CSV files, choose a maximum "
+        "number of rows per output CSV. Files are bundled into a single ZIP download."
     )
     
     uploaded_file = st.file_uploader(
-        "Upload Excel workbook to split",
-        type=["xlsx", "xls"],
+        "Upload an Excel workbook or CSV file to split",
+        type=["xlsx", "xls", "csv"],
         key="split_uploader",
-        help="Upload the workbook you want to split."
+        help="Excel workbooks are split by worksheet; CSV files are split into row-based CSV parts."
     )
     
     if not uploaded_file:
-        st.info("Upload an Excel workbook to get started.")
+        st.info("Upload an Excel workbook or CSV file to get started.")
+        return
+
+    if uploaded_file.name.lower().endswith(".csv"):
+        try:
+            uploaded_file.seek(0)
+            csv_df = pd.read_csv(uploaded_file, encoding="utf-8-sig")
+        except Exception as e:
+            st.error(f"Error reading CSV file: {e}")
+            return
+
+        if csv_df.empty:
+            st.warning("This CSV has no data rows to split.")
+            return
+
+        st.write(f"Found **{len(csv_df):,} data rows** in the CSV.")
+        rows_per_file = st.number_input(
+            "Maximum data rows per CSV part",
+            min_value=1,
+            value=1000,
+            step=100,
+            key="split_csv_rows_per_file"
+        )
+        part_count = (len(csv_df) + rows_per_file - 1) // rows_per_file
+        st.caption(f"This will create {part_count:,} CSV part(s), each with its header row.")
+
+        zip_name = st.text_input(
+            "ZIP file name",
+            value="Split_CSV.zip",
+            key="split_csv_zip_name"
+        )
+        if not zip_name.endswith(".zip"):
+            zip_name += ".zip"
+
+        if st.button("Split CSV & Download ZIP", type="primary", key="split_csv_button"):
+            try:
+                zip_data, created_parts = create_csv_parts_zip(
+                    csv_df, uploaded_file.name, rows_per_file
+                )
+                st.download_button(
+                    label="📥 Download ZIP",
+                    data=zip_data,
+                    file_name=zip_name,
+                    mime="application/zip",
+                    use_container_width=True,
+                    key="download_split_csv_zip"
+                )
+                st.success(f"Split the CSV into {created_parts} CSV files inside the ZIP.")
+            except Exception as e:
+                st.error(f"Error splitting CSV: {e}")
         return
     
-    engine = 'openpyxl' if uploaded_file.name.endswith('.xlsx') else 'xlrd'
+    engine = 'openpyxl' if uploaded_file.name.lower().endswith('.xlsx') else 'xlrd'
     uploaded_file.seek(0)
     xf = pd.ExcelFile(uploaded_file, engine=engine)
     sheet_names = xf.sheet_names
