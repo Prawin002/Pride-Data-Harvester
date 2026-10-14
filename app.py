@@ -56,8 +56,8 @@ def data_processing_page():
         # File uploader with error handling
         try:
             uploaded_file = st.file_uploader(
-                "Upload Consumption.xlsx or .xls", 
-                type=["xlsx", "xls"],
+                "Upload a consumption file (.xlsx, .xls, or .csv)", 
+                type=["xlsx", "xls", "csv"],
                 help="Maximum file size: 200MB"
             )
         except Exception as e:
@@ -65,7 +65,7 @@ def data_processing_page():
             uploaded_file = None
     
     if uploaded_file and selected_vessel:
-        # Read uploaded Excel file with enhanced error handling
+        # Read uploaded Excel or CSV file with enhanced error handling
         try:
             # Check file size
             if uploaded_file.size > 200 * 1024 * 1024:  # 200MB limit
@@ -74,36 +74,43 @@ def data_processing_page():
             
             # Reset file pointer to beginning
             uploaded_file.seek(0)
-            
-            # Determine engine based on file extension
-            engine = 'openpyxl' if uploaded_file.name.endswith('.xlsx') else 'xlrd'
-            
-            # List available sheets
-            excel_file = pd.ExcelFile(uploaded_file, engine=engine)
-            sheet_names = excel_file.sheet_names
-            
-            # Sheet selection
-            if len(sheet_names) == 1:
+
+            is_csv = uploaded_file.name.lower().endswith(".csv")
+            if is_csv:
+                engine = None
+                sheet_names = ["CSV Data"]
                 selected_sheets = sheet_names
-                st.info(f"Sheet: **{selected_sheets[0]}**")
+                st.info("Processing the uploaded CSV as a single data table.")
             else:
-                select_all = st.checkbox("Select All Sheets", value=False)
-                if select_all:
+                # Determine engine based on file extension
+                engine = 'openpyxl' if uploaded_file.name.lower().endswith('.xlsx') else 'xlrd'
+
+                # List available workbook sheets
+                excel_file = pd.ExcelFile(uploaded_file, engine=engine)
+                sheet_names = excel_file.sheet_names
+
+                # Sheet selection
+                if len(sheet_names) == 1:
                     selected_sheets = sheet_names
-                    st.multiselect(
-                        "Sheets to Process",
-                        sheet_names,
-                        default=sheet_names,
-                        disabled=True,
-                        help="All sheets selected"
-                    )
+                    st.info(f"Sheet: **{selected_sheets[0]}**")
                 else:
-                    selected_sheets = st.multiselect(
-                        "Select Sheets to Process",
-                        sheet_names,
-                        default=[sheet_names[0]],
-                        help="Choose one or more sheets to process. Each sheet will become a tab in the output file."
-                    )
+                    select_all = st.checkbox("Select All Sheets", value=False)
+                    if select_all:
+                        selected_sheets = sheet_names
+                        st.multiselect(
+                            "Sheets to Process",
+                            sheet_names,
+                            default=sheet_names,
+                            disabled=True,
+                            help="All sheets selected"
+                        )
+                    else:
+                        selected_sheets = st.multiselect(
+                            "Select Sheets to Process",
+                            sheet_names,
+                            default=[sheet_names[0]],
+                            help="Choose one or more sheets to process. Each sheet will become a tab in the output file."
+                        )
             
             if not selected_sheets:
                 st.warning("Please select at least one sheet to process.")
@@ -111,7 +118,10 @@ def data_processing_page():
             
             # Read the first selected sheet to get column info for configuration
             uploaded_file.seek(0)
-            first_sheet_df = pd.read_excel(uploaded_file, sheet_name=selected_sheets[0], engine=engine)
+            if is_csv:
+                first_sheet_df = pd.read_csv(uploaded_file, encoding="utf-8-sig")
+            else:
+                first_sheet_df = pd.read_excel(uploaded_file, sheet_name=selected_sheets[0], engine=engine)
             
             # Validate first sheet
             if not st.session_state.data_processor.validate_data(first_sheet_df):
@@ -177,7 +187,10 @@ def data_processing_page():
             processed_sheets = {}
             for sheet in selected_sheets:
                 uploaded_file.seek(0)
-                sheet_df = pd.read_excel(uploaded_file, sheet_name=sheet, engine=engine)
+                if is_csv:
+                    sheet_df = pd.read_csv(uploaded_file, encoding="utf-8-sig")
+                else:
+                    sheet_df = pd.read_excel(uploaded_file, sheet_name=sheet, engine=engine)
                 sheet_cols = [col for col in available_final_columns if col in sheet_df.columns]
                 if sheet_cols:
                     processed_sheets[sheet] = st.session_state.data_processor.process_data(sheet_df, sheet_cols)
@@ -233,7 +246,7 @@ def data_processing_page():
                 )
         
         except Exception as e:
-            st.error(f"Error reading Excel file: {e}")
+            st.error(f"Error reading uploaded file: {e}")
 
 def vessel_configuration_page():
     """Vessel configuration management interface"""
