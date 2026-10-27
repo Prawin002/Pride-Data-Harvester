@@ -126,7 +126,8 @@
         "Bunker Recvd HSMGO",
         "Survey Correction LSMGO",
         "Survey Correction VLSFO",
-        "Cargo Activity"
+        "Cargo Activity",
+        "Time Spent at Drifting (Hrs)"
       ]
     },
     "Capsize Shippalm V2 DNV": {
@@ -162,7 +163,8 @@
         "Bunker Recvd HSFO",
         "Survey Correction LSMGO",
         "Survey Correction HSFO",
-        "Cargo Activity"
+        "Cargo Activity",
+        "Time Spent at Drifting (Hrs)"
       ]
     },
     "Vesper": {
