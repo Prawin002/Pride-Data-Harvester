@@ -175,6 +175,7 @@
         "Harbour-SubReportType",
         "Departure Port",
         "Destination Port",
+        "Harbour-Port name Locode",
         "ME1 Run Duration",
         "Ship Operation-Anchoring-Duration",
         "Ship Operation-Drifting-Duration",
@@ -183,19 +184,19 @@
         "Position Longitude",
         "Position Latitude",
         "Cargo Weight",
+        "Vessel comment",
         "ME1-HS HFO-Consumption",
-        "ME1-VLS HFO-Consumption",
-        "ME1-ULS MGO-Consumption",
         "AE1-HS HFO-Consumption",
-        "AE1-VLS HFO-Consumption",
-        "AE1-ULS MGO-Consumption",
         "Boiler1-HS HFO-Consumption",
+        "ME1-VLS HFO-Consumption",
+        "AE1-VLS HFO-Consumption",
         "Boiler1-VLS HFO-Consumption",
+        "ME1-ULS MGO-Consumption",
+        "AE1-ULS MGO-Consumption",
         "Boiler1-ULS MGO-Consumption",
         "HS HFO-ROB",
         "VLS HFO-ROB",
-        "ULS MGO-ROB",
-        "Vessel comment"
+        "ULS MGO-ROB"
       ]
     }
   }
