@@ -1,14 +1,16 @@
-import streamlit as st
-import pandas as pd
+import os
 import zipfile
 from io import BytesIO
-from vessel_config import VesselConfigManager
-from data_processor import ERPDataProcessor
+
+import pandas as pd
+import streamlit as st
+
 from batch_processing import build_processed_zip, is_supported_file, read_tables
+from data_processor import ERPDataProcessor
+from session_config import SessionConfigManager
+from vessel_config import VesselConfigManager
 
 # Initialize session state
-if 'config_manager' not in st.session_state:
-    st.session_state.config_manager = VesselConfigManager()
 if 'data_processor' not in st.session_state:
     st.session_state.data_processor = ERPDataProcessor()
 
@@ -24,10 +26,14 @@ def main_interface():
     st.title("Pride Data Harvester")
     st.markdown("Process ERP data with configurable vessel-specific column mappings")
     
+    activate_config_mode()
+    
     # Sidebar for navigation
     with st.sidebar:
         st.header("Navigation")
         page = st.radio("Select Page:", ["Data Processing", "Excel Tools", "Vessel Configuration"])
+        st.divider()
+        admin_access_controls()
     
     if page == "Data Processing":
         data_processing_page()
@@ -35,6 +41,47 @@ def main_interface():
         excel_tools_page()
     else:
         vessel_configuration_page()
+
+def admin_pin() -> str:
+    """Admin PIN from the ADMIN_PIN environment variable, defaulting to 2026."""
+    return os.environ.get("ADMIN_PIN", "2026")
+
+
+def activate_config_mode():
+    """Point the app at the session demo configs or the master config file."""
+    mode = "admin" if st.session_state.get("admin_mode") else "demo"
+    if st.session_state.get("config_mode") == mode:
+        return
+    st.session_state.config_manager = VesselConfigManager() if mode == "admin" else SessionConfigManager()
+    st.session_state.config_mode = mode
+
+
+def admin_access_controls():
+    """Sidebar unlock that switches between the public demo sandbox and admin mode."""
+    if st.session_state.get("admin_mode"):
+        st.caption("🔓 Admin mode — master configurations")
+        if st.button("🔒 Lock / Exit Admin", use_container_width=True):
+            st.session_state.admin_mode = False
+            st.rerun()
+        return
+    
+    st.caption("🔒 Public demo sandbox")
+    with st.form("admin_login_form", clear_on_submit=True):
+        pin = st.text_input(
+            "Admin Access",
+            type="password",
+            placeholder="Admin Access",
+            label_visibility="collapsed"
+        )
+        submitted = st.form_submit_button("Unlock", use_container_width=True)
+    
+    if submitted:
+        if pin and pin == admin_pin():
+            st.session_state.admin_mode = True
+            st.rerun()
+        elif pin:
+            st.error("Incorrect PIN")
+
 
 def data_processing_page():
     """Main data processing interface"""
@@ -389,6 +436,12 @@ def batch_process_files(source_files, selected_vessel):
 def vessel_configuration_page():
     """Vessel configuration management interface"""
     st.header("Vessel Configuration Management")
+    
+    if st.session_state.get("config_mode") == "demo":
+        st.info(
+            "Demo mode: these sample configurations live only in your browser session "
+            "and reset when it ends."
+        )
     
     # Tabs for different configuration operations
     tab1, tab2, tab3 = st.tabs(["📋 View Configurations", "➕ Add Vessel Type", "✏️ Edit Configurations"])
