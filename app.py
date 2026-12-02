@@ -1,13 +1,16 @@
-import streamlit as st
-import pandas as pd
+import os
 import zipfile
 from io import BytesIO
-from vessel_config import VesselConfigManager
+
+import pandas as pd
+import streamlit as st
+
+from batch_processing import build_processed_zip, is_supported_file, read_tables
 from data_processor import ERPDataProcessor
+from session_config import SessionConfigManager
+from vessel_config import VesselConfigManager
 
 # Initialize session state
-if 'config_manager' not in st.session_state:
-    st.session_state.config_manager = VesselConfigManager()
 if 'data_processor' not in st.session_state:
     st.session_state.data_processor = ERPDataProcessor()
 
@@ -23,10 +26,14 @@ def main_interface():
     st.title("Pride Data Harvester")
     st.markdown("Process ERP data with configurable vessel-specific column mappings")
     
+    activate_config_mode()
+    
     # Sidebar for navigation
     with st.sidebar:
         st.header("Navigation")
         page = st.radio("Select Page:", ["Data Processing", "Excel Tools", "Vessel Configuration"])
+        st.divider()
+        admin_access_controls()
     
     if page == "Data Processing":
         data_processing_page()
@@ -34,6 +41,47 @@ def main_interface():
         excel_tools_page()
     else:
         vessel_configuration_page()
+
+def admin_pin() -> str:
+    """Admin PIN from the ADMIN_PIN environment variable, defaulting to 2026."""
+    return os.environ.get("ADMIN_PIN", "2026")
+
+
+def activate_config_mode():
+    """Point the app at the session demo configs or the master config file."""
+    mode = "admin" if st.session_state.get("admin_mode") else "demo"
+    if st.session_state.get("config_mode") == mode:
+        return
+    st.session_state.config_manager = VesselConfigManager() if mode == "admin" else SessionConfigManager()
+    st.session_state.config_mode = mode
+
+
+def admin_access_controls():
+    """Sidebar unlock that switches between the public demo sandbox and admin mode."""
+    if st.session_state.get("admin_mode"):
+        st.caption("🔓 Admin mode — master configurations")
+        if st.button("🔒 Lock / Exit Admin", use_container_width=True):
+            st.session_state.admin_mode = False
+            st.rerun()
+        return
+    
+    st.caption("🔒 Public demo sandbox")
+    with st.form("admin_login_form", clear_on_submit=True):
+        pin = st.text_input(
+            "Admin Access",
+            type="password",
+            placeholder="Admin Access",
+            label_visibility="collapsed"
+        )
+        submitted = st.form_submit_button("Unlock", use_container_width=True)
+    
+    if submitted:
+        if pin and pin == admin_pin():
+            st.session_state.admin_mode = True
+            st.rerun()
+        elif pin:
+            st.error("Incorrect PIN")
+
 
 def data_processing_page():
     """Main data processing interface"""
@@ -50,19 +98,59 @@ def data_processing_page():
     col1, col2 = st.columns([1, 1])
     
     with col1:
-        selected_vessel = st.selectbox("Select Vessel Type", vessel_types)
+        selected_vessel = st.selectbox(
+            "Select Vessel Type",
+            vessel_types,
+            index=None,
+            placeholder="Type to search and pick a vessel type"
+        )
     
     with col2:
+        upload_mode = st.radio(
+            "Upload option",
+            ["Separate files", "Bulk ZIP archive"],
+            horizontal=True,
+            help="Add the consumption files one by one, or upload a ZIP that already contains them."
+        )
+    
+    if not selected_vessel:
+        st.info("Select a vessel type to continue.")
+        return
+    
+    uploaded_file = None
+    
+    if upload_mode == "Separate files":
         # File uploader with error handling
         try:
-            uploaded_file = st.file_uploader(
-                "Upload a consumption file (.xlsx, .xls, or .csv)", 
+            uploaded_files = st.file_uploader(
+                "Upload consumption files (.xlsx, .xls, or .csv)",
                 type=["xlsx", "xls", "csv"],
-                help="Maximum file size: 200MB"
-            )
+                accept_multiple_files=True,
+                help="One file keeps the full sheet options below. Several files are processed separately and returned together in one ZIP."
+            ) or []
         except Exception as e:
             st.error(f"File upload error: {e}")
-            uploaded_file = None
+            uploaded_files = []
+        
+        if len(uploaded_files) > 1:
+            batch_process_files(
+                [(f.name, f.getvalue()) for f in uploaded_files],
+                selected_vessel
+            )
+            return
+        
+        if uploaded_files:
+            uploaded_file = uploaded_files[0]
+    else:
+        uploaded_zip = st.file_uploader(
+            "Upload a ZIP containing consumption files",
+            type=["zip"],
+            help="Every .xlsx, .xls and .csv file inside the ZIP is processed and returned together in one ZIP."
+        )
+        zip_files = extract_files_from_zip(uploaded_zip)
+        if zip_files:
+            batch_process_files(zip_files, selected_vessel)
+        return
     
     if uploaded_file and selected_vessel:
         # Read uploaded Excel or CSV file with enhanced error handling
@@ -248,9 +336,121 @@ def data_processing_page():
         except Exception as e:
             st.error(f"Error reading uploaded file: {e}")
 
+def extract_files_from_zip(uploaded_zip):
+    """Return [(file_name, file_bytes), ...] for every supported file inside the ZIP."""
+    if not uploaded_zip:
+        return []
+    
+    try:
+        uploaded_zip.seek(0)
+        with zipfile.ZipFile(BytesIO(uploaded_zip.read())) as zip_file:
+            files = []
+            for member in zip_file.infolist():
+                if member.is_dir():
+                    continue
+                member_path = member.filename.replace("\\", "/")
+                if member_path.startswith("__MACOSX/") or member_path.split("/")[-1].startswith("."):
+                    continue
+                file_name = member_path.split("/")[-1]
+                if not is_supported_file(file_name):
+                    continue
+                files.append((file_name, zip_file.read(member)))
+    except zipfile.BadZipFile:
+        st.error("The uploaded file is not a valid ZIP archive.")
+        return []
+    except Exception as e:
+        st.error(f"Error reading ZIP file: {e}")
+        return []
+    
+    if not files:
+        st.warning("No .xlsx, .xls or .csv files were found in the ZIP.")
+        return []
+    
+    st.success(f"{len(files)} file(s) found in the ZIP.")
+    return files
+
+
+def batch_process_files(source_files, selected_vessel):
+    """Process several files at once and return one ZIP with a separate processed file per input."""
+    st.subheader("Batch Processing")
+    st.caption(
+        f"{len(source_files)} file(s) will be processed separately and returned together in one ZIP folder."
+    )
+    
+    first_name, first_bytes = source_files[0]
+    try:
+        first_tables = read_tables(first_name, first_bytes)
+    except Exception as e:
+        st.error(f"Error reading {first_name}: {e}")
+        return
+    
+    first_df = next(iter(first_tables.values()))
+    if not st.session_state.data_processor.validate_data(first_df):
+        return
+    
+    vessel_columns = st.session_state.config_manager.get_vessel_columns(selected_vessel)
+    uploaded_columns = list(first_df.columns)
+    matching_columns = [col for col in vessel_columns if col in uploaded_columns]
+    missing_columns = st.session_state.config_manager.get_missing_columns(uploaded_columns, selected_vessel)
+    
+    if not matching_columns:
+        st.error("No matching columns found between the uploaded files and vessel configuration.")
+        return
+    
+    st.info(f"Using {len(matching_columns)} of {len(vessel_columns)} configured columns for {selected_vessel}.")
+    if missing_columns:
+        st.warning(f"⚠️ Missing columns for {selected_vessel}: {', '.join(missing_columns)}")
+    
+    with st.expander(f"Files to process ({len(source_files)})", expanded=False):
+        for file_name, _ in source_files:
+            st.write(f"• {file_name}")
+    
+    zip_name = st.text_input(
+        "ZIP file name",
+        value=f"{selected_vessel}_Processed_Files.zip",
+        key="batch_zip_name"
+    )
+    if not zip_name.endswith(".zip"):
+        zip_name += ".zip"
+    
+    if st.button("Process All Files", type="primary", key="batch_process_button"):
+        try:
+            with st.spinner("Processing files..."):
+                zip_data, processed, skipped = build_processed_zip(
+                    source_files,
+                    matching_columns,
+                    st.session_state.data_processor,
+                    selected_vessel
+                )
+            
+            if not processed:
+                st.error("None of the uploaded files could be processed with the current vessel configuration.")
+                return
+            
+            st.download_button(
+                label=f"📥 Download ZIP ({len(processed)} files)",
+                data=zip_data,
+                file_name=zip_name,
+                mime="application/zip",
+                use_container_width=True,
+                key="download_batch_zip"
+            )
+            st.success(f"Processed {len(processed)} file(s) into separate workbooks inside the ZIP.")
+            if skipped:
+                st.warning(f"Skipped (no matching data): {', '.join(skipped)}")
+        except Exception as e:
+            st.error(f"Error processing files: {e}")
+
+
 def vessel_configuration_page():
     """Vessel configuration management interface"""
     st.header("Vessel Configuration Management")
+    
+    if st.session_state.get("config_mode") == "demo":
+        st.info(
+            "Demo mode: these sample configurations live only in your browser session "
+            "and reset when it ends."
+        )
     
     # Tabs for different configuration operations
     tab1, tab2, tab3 = st.tabs(["📋 View Configurations", "➕ Add Vessel Type", "✏️ Edit Configurations"])
