@@ -98,7 +98,25 @@ def data_processing_page():
     col1, col2 = st.columns([1, 1])
     
     with col1:
-        selected_vessel = st.selectbox("Select Vessel Type", vessel_types)
+        with st.form("vessel_search_form", clear_on_submit=False, border=False):
+            search_term = st.text_input(
+                "Search vessel type",
+                placeholder="Search vessel type — press Enter to pick the first match",
+                label_visibility="collapsed"
+            )
+            search_submitted = st.form_submit_button("Select first match", use_container_width=True)
+        
+        matches = [
+            name for name in vessel_types
+            if search_term.strip().lower() in name.lower()
+        ] or vessel_types
+        
+        if search_submitted and search_term.strip():
+            st.session_state.vessel_choice = matches[0]
+        if st.session_state.get("vessel_choice") not in matches:
+            st.session_state.vessel_choice = matches[0]
+        
+        selected_vessel = st.selectbox("Select Vessel Type", matches, key="vessel_choice")
     
     with col2:
         upload_mode = st.radio(
