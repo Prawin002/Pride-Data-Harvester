@@ -44,7 +44,8 @@ def main_interface():
 
 def admin_pin() -> str:
     """Admin PIN from the ADMIN_PIN environment variable, defaulting to 2026."""
-    return os.environ.get("ADMIN_PIN", "2026")
+    pin = os.environ.get("ADMIN_PIN", "").strip().strip("'\"")
+    return pin or "2026"
 
 
 def activate_config_mode():
@@ -76,10 +77,11 @@ def admin_access_controls():
         submitted = st.form_submit_button("Unlock", use_container_width=True)
     
     if submitted:
-        if pin and pin == admin_pin():
+        entered = pin.strip()
+        if entered and entered == admin_pin():
             st.session_state.admin_mode = True
             st.rerun()
-        elif pin:
+        elif entered:
             st.error("Incorrect PIN")
 
 
