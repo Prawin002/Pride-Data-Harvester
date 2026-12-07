@@ -72,6 +72,9 @@ def admin_access_controls():
             "Admin Access",
             type="password",
             placeholder="Admin Access",
+            # Stops Chrome/Google Password Manager from offering to generate or
+            # save a password for this PIN field.
+            autocomplete="one-time-code",
             label_visibility="collapsed"
         )
         submitted = st.form_submit_button("Unlock", use_container_width=True)
