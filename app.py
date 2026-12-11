@@ -7,6 +7,7 @@ import streamlit as st
 
 from batch_processing import build_processed_zip, is_supported_file, read_tables
 from data_processor import ERPDataProcessor
+from excel_formatting import build_formats, format_worksheet
 from session_config import SessionConfigManager
 from vessel_config import VesselConfigManager
 
@@ -44,7 +45,8 @@ def main_interface():
 
 def admin_pin() -> str:
     """Admin PIN from the ADMIN_PIN environment variable, defaulting to 2026."""
-    return os.environ.get("ADMIN_PIN", "2026")
+    pin = os.environ.get("ADMIN_PIN", "").strip().strip("'\"")
+    return pin or "2026"
 
 
 def activate_config_mode():
@@ -71,15 +73,19 @@ def admin_access_controls():
             "Admin Access",
             type="password",
             placeholder="Admin Access",
+            # Stops Chrome/Google Password Manager from offering to generate or
+            # save a password for this PIN field.
+            autocomplete="one-time-code",
             label_visibility="collapsed"
         )
         submitted = st.form_submit_button("Unlock", use_container_width=True)
     
     if submitted:
-        if pin and pin == admin_pin():
+        entered = pin.strip()
+        if entered and entered == admin_pin():
             st.session_state.admin_mode = True
             st.rerun()
-        elif pin:
+        elif entered:
             st.error("Incorrect PIN")
 
 
@@ -240,28 +246,61 @@ def data_processing_page():
             # Show warnings for missing columns
             if missing_columns:
                 st.warning(f"⚠️ Missing columns for {selected_vessel}: {', '.join(missing_columns)}")
-            
-            # Show unmapped columns with option to add them
-            if unmapped_columns:
-                with st.expander("🔍 Unmapped Columns Found", expanded=True):
+
+            flash = st.session_state.pop("processing_flash", None)
+            if flash:
+                st.success(flash)
+
+            # Column setup for this sheet: add extra headers, remove configured ones.
+            with st.expander("🔍 Column Setup", expanded=bool(unmapped_columns)):
+                if unmapped_columns:
                     st.info(f"Found {len(unmapped_columns)} columns not mapped for {selected_vessel}")
-                    
-                    additional_columns = st.multiselect(
-                        "Select additional columns to include:",
-                        unmapped_columns,
-                        help="These columns will be added to the processed data but not saved to vessel configuration"
-                    )
-                    
-                    if additional_columns:
-                        if st.button("💾 Add selected columns to vessel configuration"):
-                            current_columns = vessel_columns + additional_columns
-                            if st.session_state.config_manager.update_vessel_columns(selected_vessel, current_columns):
-                                st.success(f"Added {len(additional_columns)} columns to {selected_vessel} configuration")
-                                st.rerun()
-                            else:
-                                st.error("Failed to update vessel configuration")
-            else:
-                additional_columns = []
+                else:
+                    st.caption("Every header in this sheet is already in the vessel configuration.")
+
+                additional_columns = st.multiselect(
+                    "Select additional columns to include:",
+                    unmapped_columns,
+                    placeholder="Type to search a column header, then click to add",
+                    help="Type to search the uploaded headers and click each one you want. "
+                         "Pick several, then save them to the vessel configuration to keep them."
+                )
+
+                if additional_columns and st.button("💾 Add selected columns to vessel configuration"):
+                    updated_columns = vessel_columns + [
+                        column for column in additional_columns if column not in vessel_columns
+                    ]
+                    if st.session_state.config_manager.update_vessel_columns(selected_vessel, updated_columns):
+                        st.session_state.processing_flash = (
+                            f"Added {', '.join(additional_columns)} to {selected_vessel} configuration."
+                        )
+                        st.rerun()
+                    else:
+                        st.error("Failed to update vessel configuration")
+
+                st.divider()
+                st.write(f"**Columns in {selected_vessel} configuration**")
+                for index, column in enumerate(vessel_columns):
+                    name_col, remove_col = st.columns([6, 1])
+                    present = "in this sheet" if column in uploaded_columns else "⚠️ not in this sheet"
+                    name_col.write(f"• {column} — {present}")
+                    if remove_col.button(
+                        "🗑 Remove",
+                        key=f"remove_column_{index}",
+                        help=f"Remove '{column}' from {selected_vessel}"
+                    ):
+                        if len(vessel_columns) <= 1:
+                            st.error("A vessel type needs at least one column.")
+                        elif st.session_state.config_manager.update_vessel_columns(
+                            selected_vessel,
+                            [existing for existing in vessel_columns if existing != column]
+                        ):
+                            st.session_state.processing_flash = (
+                                f"Removed '{column}' from {selected_vessel} configuration."
+                            )
+                            st.rerun()
+                        else:
+                            st.error("Failed to update vessel configuration")
             
             # Combine vessel columns with additional selected columns
             final_columns = vessel_columns + additional_columns
@@ -452,16 +491,22 @@ def vessel_configuration_page():
             "and reset when it ends."
         )
     
-    # Tabs for different configuration operations
-    tab1, tab2, tab3 = st.tabs(["📋 View Configurations", "➕ Add Vessel Type", "✏️ Edit Configurations"])
-    
-    with tab1:
+    # Persistent section selector: unlike tabs it keeps the chosen section after
+    # a rerun, so picking a column or deleting one does not jump back to View.
+    sections = ["📋 View Configurations", "➕ Add Vessel Type", "✏️ Edit Configurations"]
+    section = st.segmented_control(
+        "Configuration section",
+        sections,
+        default=sections[0],
+        key="config_section",
+        label_visibility="collapsed"
+    ) or sections[0]
+
+    if section == sections[0]:
         view_configurations()
-    
-    with tab2:
+    elif section == sections[1]:
         add_vessel_type()
-    
-    with tab3:
+    else:
         edit_configurations()
 
 def view_configurations():
@@ -532,58 +577,91 @@ def add_vessel_type():
 def edit_configurations():
     """Interface to edit existing configurations"""
     st.subheader("Edit Vessel Configurations")
-    
+
     vessel_types = st.session_state.config_manager.get_vessel_types()
-    
+
     if not vessel_types:
         st.info("No vessel types configured yet.")
         return
-    
+
     selected_vessel = st.selectbox("Select vessel type to edit:", vessel_types)
-    
+
     if selected_vessel:
         current_columns = st.session_state.config_manager.get_vessel_columns(selected_vessel)
-        
-        # Form for editing
-        with st.form(f"edit_vessel_form_{selected_vessel}"):
-            st.write(f"**Editing: {selected_vessel}**")
-            
-            # Display current columns as editable text area
-            columns_text = '\n'.join(current_columns)
-            new_columns_text = st.text_area(
-                "Edit column names (one per line):",
-                value=columns_text,
-                height=200
+
+        flash = st.session_state.pop("vessel_config_flash", None)
+        if flash:
+            st.success(flash)
+
+        st.write(f"**Editing: {selected_vessel}**")
+        st.caption(f"{len(current_columns)} column(s) configured.")
+
+        # Add columns: pick columns used by other vessel types, or type a new name.
+        known_columns = sorted(
+            {
+                column
+                for vessel in vessel_types
+                for column in st.session_state.config_manager.get_vessel_columns(vessel)
+            }
+        )
+        addable_columns = [column for column in known_columns if column not in current_columns]
+
+        with st.form("add_columns_form", clear_on_submit=True):
+            columns_to_add = st.multiselect(
+                "Add columns",
+                addable_columns,
+                accept_new_options=True,
+                placeholder="Pick columns, or type a new name and press Enter",
+                help="Pick one or more columns above, then click Add Selected Columns."
             )
-            
-            col1, col2 = st.columns([1, 1])
-            
-            with col1:
-                update_button = st.form_submit_button("Update Columns", type="primary")
-            
-            with col2:
-                delete_button = st.form_submit_button("Delete Vessel Type", type="secondary")
-            
-            if update_button:
-                # Parse new columns
-                new_columns = [col.strip() for col in new_columns_text.split('\n') if col.strip()]
-                
-                if new_columns:
-                    if st.session_state.config_manager.update_vessel_columns(selected_vessel, new_columns):
-                        st.success(f"Successfully updated '{selected_vessel}' configuration.")
-                        st.rerun()
-                    else:
-                        st.error("Failed to update vessel configuration.")
-                else:
-                    st.error("Please enter at least one column name.")
-            
-            if delete_button:
-                # Confirmation for deletion
-                if st.session_state.config_manager.delete_vessel_type(selected_vessel):
-                    st.success(f"Successfully deleted '{selected_vessel}' configuration.")
+            add_clicked = st.form_submit_button("➕ Add Selected Columns", type="primary")
+
+        if add_clicked:
+            new_columns = [column for column in columns_to_add if column not in current_columns]
+            if not new_columns:
+                st.warning("Pick at least one column to add.")
+            elif st.session_state.config_manager.update_vessel_columns(
+                selected_vessel, current_columns + new_columns
+            ):
+                st.session_state.vessel_config_flash = (
+                    f"Added {', '.join(new_columns)} to '{selected_vessel}'."
+                )
+                st.rerun()
+            else:
+                st.error("Failed to update vessel configuration.")
+
+        # Delete a single existing column with one click.
+        st.write("**Existing columns**")
+        for index, column in enumerate(current_columns):
+            name_col, delete_col = st.columns([6, 1])
+            name_col.write(f"• {column}")
+            if delete_col.button(
+                "🗑 Delete",
+                key=f"delete_column_{index}",
+                help=f"Delete '{column}' from this vessel type"
+            ):
+                if len(current_columns) <= 1:
+                    st.error("A vessel type needs at least one column.")
+                elif st.session_state.config_manager.update_vessel_columns(
+                    selected_vessel,
+                    [existing for existing in current_columns if existing != column]
+                ):
+                    st.session_state.vessel_config_flash = (
+                        f"Deleted '{column}' from '{selected_vessel}'."
+                    )
                     st.rerun()
                 else:
-                    st.error("Failed to delete vessel configuration.")
+                    st.error("Failed to update vessel configuration.")
+
+        st.divider()
+        if st.button("Delete Vessel Type", type="secondary"):
+            if st.session_state.config_manager.delete_vessel_type(selected_vessel):
+                st.session_state.vessel_config_flash = (
+                    f"Successfully deleted '{selected_vessel}' configuration."
+                )
+                st.rerun()
+            else:
+                st.error("Failed to delete vessel configuration.")
 
 def excel_tools_page():
     """Excel utility tools: merge workbooks and split workbooks"""
@@ -629,6 +707,7 @@ def create_merged_workbook(uploaded_files):
     merged_sheet_count = 0
 
     with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+        formats = build_formats(writer.book)
         for uploaded_file in uploaded_files:
             if uploaded_file.name.lower().endswith(".csv"):
                 uploaded_file.seek(0)
@@ -673,6 +752,7 @@ def create_merged_workbook(uploaded_files):
                     suffix += 1
                 used_sheet_names.add(safe_name)
                 dataframe.to_excel(writer, sheet_name=safe_name, index=False)
+                format_worksheet(writer.book, writer.sheets[safe_name], dataframe, formats)
                 merged_sheet_count += 1
 
     return output.getvalue(), merged_sheet_count
@@ -869,6 +949,7 @@ def split_workbook_tab():
                     sheet_buffer = BytesIO()
                     with pd.ExcelWriter(sheet_buffer, engine='xlsxwriter') as writer:
                         df.to_excel(writer, sheet_name=sheet[:31], index=False)
+                        format_worksheet(writer.book, writer.sheets[sheet[:31]], df)
                     
                     safe_filename = "".join(c if c.isalnum() or c in (' ', '-', '_') else '_' for c in sheet)
                     zf.writestr(f"{safe_filename}.xlsx", sheet_buffer.getvalue())
