@@ -7,6 +7,7 @@ import streamlit as st
 
 from batch_processing import build_processed_zip, is_supported_file, read_tables
 from data_processor import ERPDataProcessor
+from excel_formatting import build_formats, format_worksheet
 from session_config import SessionConfigManager
 from vessel_config import VesselConfigManager
 
@@ -537,58 +538,79 @@ def add_vessel_type():
 def edit_configurations():
     """Interface to edit existing configurations"""
     st.subheader("Edit Vessel Configurations")
-    
+
     vessel_types = st.session_state.config_manager.get_vessel_types()
-    
+
     if not vessel_types:
         st.info("No vessel types configured yet.")
         return
-    
+
     selected_vessel = st.selectbox("Select vessel type to edit:", vessel_types)
-    
+
     if selected_vessel:
         current_columns = st.session_state.config_manager.get_vessel_columns(selected_vessel)
-        
-        # Form for editing
-        with st.form(f"edit_vessel_form_{selected_vessel}"):
-            st.write(f"**Editing: {selected_vessel}**")
-            
-            # Display current columns as editable text area
-            columns_text = '\n'.join(current_columns)
-            new_columns_text = st.text_area(
-                "Edit column names (one per line):",
-                value=columns_text,
-                height=200
-            )
-            
-            col1, col2 = st.columns([1, 1])
-            
-            with col1:
-                update_button = st.form_submit_button("Update Columns", type="primary")
-            
-            with col2:
-                delete_button = st.form_submit_button("Delete Vessel Type", type="secondary")
-            
-            if update_button:
-                # Parse new columns
-                new_columns = [col.strip() for col in new_columns_text.split('\n') if col.strip()]
-                
-                if new_columns:
-                    if st.session_state.config_manager.update_vessel_columns(selected_vessel, new_columns):
-                        st.success(f"Successfully updated '{selected_vessel}' configuration.")
-                        st.rerun()
-                    else:
-                        st.error("Failed to update vessel configuration.")
-                else:
-                    st.error("Please enter at least one column name.")
-            
-            if delete_button:
-                # Confirmation for deletion
-                if st.session_state.config_manager.delete_vessel_type(selected_vessel):
-                    st.success(f"Successfully deleted '{selected_vessel}' configuration.")
+
+        st.write(f"**Editing: {selected_vessel}**")
+        st.caption(f"{len(current_columns)} column(s) configured.")
+
+        # Columns already used by any vessel are offered for reuse; new names can be typed.
+        known_columns = sorted(
+            {
+                column
+                for vessel in vessel_types
+                for column in st.session_state.config_manager.get_vessel_columns(vessel)
+            }
+        )
+
+        columns_to_add = st.multiselect(
+            "Columns to add (optional)",
+            [column for column in known_columns if column not in current_columns],
+            accept_new_options=True,
+            placeholder="Pick columns, or type a new column name",
+            help="Leave empty to keep the current columns. Type a name that is not listed to add a brand new column."
+        )
+
+        columns_to_remove = st.multiselect(
+            "Columns to remove (optional)",
+            current_columns,
+            placeholder="Pick the columns you want to delete",
+            help="Leave empty to keep every current column."
+        )
+
+        col1, col2 = st.columns([1, 1])
+
+        with col1:
+            update_button = st.button("Update Columns", type="primary")
+
+        with col2:
+            delete_button = st.button("Delete Vessel Type", type="secondary")
+
+        if update_button:
+            if not columns_to_add and not columns_to_remove:
+                st.info("Select columns to add or remove first.")
+            else:
+                kept_columns = [
+                    column for column in current_columns if column not in columns_to_remove
+                ]
+                updated_columns = kept_columns + [
+                    column for column in columns_to_add if column not in kept_columns
+                ]
+
+                if not updated_columns:
+                    st.error("A vessel type needs at least one column.")
+                elif st.session_state.config_manager.update_vessel_columns(selected_vessel, updated_columns):
+                    st.success(f"Successfully updated '{selected_vessel}' configuration.")
                     st.rerun()
                 else:
-                    st.error("Failed to delete vessel configuration.")
+                    st.error("Failed to update vessel configuration.")
+
+        if delete_button:
+            # Confirmation for deletion
+            if st.session_state.config_manager.delete_vessel_type(selected_vessel):
+                st.success(f"Successfully deleted '{selected_vessel}' configuration.")
+                st.rerun()
+            else:
+                st.error("Failed to delete vessel configuration.")
 
 def excel_tools_page():
     """Excel utility tools: merge workbooks and split workbooks"""
@@ -634,6 +656,7 @@ def create_merged_workbook(uploaded_files):
     merged_sheet_count = 0
 
     with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+        formats = build_formats(writer.book)
         for uploaded_file in uploaded_files:
             if uploaded_file.name.lower().endswith(".csv"):
                 uploaded_file.seek(0)
@@ -678,6 +701,7 @@ def create_merged_workbook(uploaded_files):
                     suffix += 1
                 used_sheet_names.add(safe_name)
                 dataframe.to_excel(writer, sheet_name=safe_name, index=False)
+                format_worksheet(writer.book, writer.sheets[safe_name], dataframe, formats)
                 merged_sheet_count += 1
 
     return output.getvalue(), merged_sheet_count
@@ -874,6 +898,7 @@ def split_workbook_tab():
                     sheet_buffer = BytesIO()
                     with pd.ExcelWriter(sheet_buffer, engine='xlsxwriter') as writer:
                         df.to_excel(writer, sheet_name=sheet[:31], index=False)
+                        format_worksheet(writer.book, writer.sheets[sheet[:31]], df)
                     
                     safe_filename = "".join(c if c.isalnum() or c in (' ', '-', '_') else '_' for c in sheet)
                     zf.writestr(f"{safe_filename}.xlsx", sheet_buffer.getvalue())
