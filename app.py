@@ -458,16 +458,22 @@ def vessel_configuration_page():
             "and reset when it ends."
         )
     
-    # Tabs for different configuration operations
-    tab1, tab2, tab3 = st.tabs(["📋 View Configurations", "➕ Add Vessel Type", "✏️ Edit Configurations"])
-    
-    with tab1:
+    # Persistent section selector: unlike tabs it keeps the chosen section after
+    # a rerun, so picking a column or deleting one does not jump back to View.
+    sections = ["📋 View Configurations", "➕ Add Vessel Type", "✏️ Edit Configurations"]
+    section = st.segmented_control(
+        "Configuration section",
+        sections,
+        default=sections[0],
+        key="config_section",
+        label_visibility="collapsed"
+    ) or sections[0]
+
+    if section == sections[0]:
         view_configurations()
-    
-    with tab2:
+    elif section == sections[1]:
         add_vessel_type()
-    
-    with tab3:
+    else:
         edit_configurations()
 
 def view_configurations():
@@ -550,10 +556,14 @@ def edit_configurations():
     if selected_vessel:
         current_columns = st.session_state.config_manager.get_vessel_columns(selected_vessel)
 
+        flash = st.session_state.pop("vessel_config_flash", None)
+        if flash:
+            st.success(flash)
+
         st.write(f"**Editing: {selected_vessel}**")
         st.caption(f"{len(current_columns)} column(s) configured.")
 
-        # Columns already used by any vessel are offered for reuse; new names can be typed.
+        # Add columns: pick columns used by other vessel types, or type a new name.
         known_columns = sorted(
             {
                 column
@@ -561,53 +571,61 @@ def edit_configurations():
                 for column in st.session_state.config_manager.get_vessel_columns(vessel)
             }
         )
+        addable_columns = [column for column in known_columns if column not in current_columns]
 
-        columns_to_add = st.multiselect(
-            "Columns to add (optional)",
-            [column for column in known_columns if column not in current_columns],
-            accept_new_options=True,
-            placeholder="Pick columns, or type a new column name",
-            help="Leave empty to keep the current columns. Type a name that is not listed to add a brand new column."
-        )
+        with st.form("add_columns_form", clear_on_submit=True):
+            columns_to_add = st.multiselect(
+                "Add columns",
+                addable_columns,
+                accept_new_options=True,
+                placeholder="Pick columns, or type a new name and press Enter",
+                help="Pick one or more columns above, then click Add Selected Columns."
+            )
+            add_clicked = st.form_submit_button("➕ Add Selected Columns", type="primary")
 
-        columns_to_remove = st.multiselect(
-            "Columns to remove (optional)",
-            current_columns,
-            placeholder="Pick the columns you want to delete",
-            help="Leave empty to keep every current column."
-        )
-
-        col1, col2 = st.columns([1, 1])
-
-        with col1:
-            update_button = st.button("Update Columns", type="primary")
-
-        with col2:
-            delete_button = st.button("Delete Vessel Type", type="secondary")
-
-        if update_button:
-            if not columns_to_add and not columns_to_remove:
-                st.info("Select columns to add or remove first.")
+        if add_clicked:
+            new_columns = [column for column in columns_to_add if column not in current_columns]
+            if not new_columns:
+                st.warning("Pick at least one column to add.")
+            elif st.session_state.config_manager.update_vessel_columns(
+                selected_vessel, current_columns + new_columns
+            ):
+                st.session_state.vessel_config_flash = (
+                    f"Added {', '.join(new_columns)} to '{selected_vessel}'."
+                )
+                st.rerun()
             else:
-                kept_columns = [
-                    column for column in current_columns if column not in columns_to_remove
-                ]
-                updated_columns = kept_columns + [
-                    column for column in columns_to_add if column not in kept_columns
-                ]
+                st.error("Failed to update vessel configuration.")
 
-                if not updated_columns:
+        # Delete a single existing column with one click.
+        st.write("**Existing columns**")
+        for index, column in enumerate(current_columns):
+            name_col, delete_col = st.columns([6, 1])
+            name_col.write(f"• {column}")
+            if delete_col.button(
+                "🗑 Delete",
+                key=f"delete_column_{index}",
+                help=f"Delete '{column}' from this vessel type"
+            ):
+                if len(current_columns) <= 1:
                     st.error("A vessel type needs at least one column.")
-                elif st.session_state.config_manager.update_vessel_columns(selected_vessel, updated_columns):
-                    st.success(f"Successfully updated '{selected_vessel}' configuration.")
+                elif st.session_state.config_manager.update_vessel_columns(
+                    selected_vessel,
+                    [existing for existing in current_columns if existing != column]
+                ):
+                    st.session_state.vessel_config_flash = (
+                        f"Deleted '{column}' from '{selected_vessel}'."
+                    )
                     st.rerun()
                 else:
                     st.error("Failed to update vessel configuration.")
 
-        if delete_button:
-            # Confirmation for deletion
+        st.divider()
+        if st.button("Delete Vessel Type", type="secondary"):
             if st.session_state.config_manager.delete_vessel_type(selected_vessel):
-                st.success(f"Successfully deleted '{selected_vessel}' configuration.")
+                st.session_state.vessel_config_flash = (
+                    f"Successfully deleted '{selected_vessel}' configuration."
+                )
                 st.rerun()
             else:
                 st.error("Failed to delete vessel configuration.")
