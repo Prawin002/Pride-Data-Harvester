@@ -89,6 +89,63 @@ def admin_access_controls():
             st.error("Incorrect PIN")
 
 
+def column_setup_section(selected_vessel, vessel_columns, uploaded_columns, unmapped_columns):
+    """Add headers from the uploaded sheet to the vessel configuration, or remove configured ones."""
+    flash = st.session_state.pop("processing_flash", None)
+    if flash:
+        st.success(flash)
+
+    with st.expander("🔍 Column Setup", expanded=bool(unmapped_columns)):
+        if unmapped_columns:
+            st.info(f"Found {len(unmapped_columns)} columns not mapped for {selected_vessel}")
+        else:
+            st.caption("Every header in this sheet is already in the vessel configuration.")
+
+        additional_columns = st.multiselect(
+            "Select additional columns to include:",
+            unmapped_columns,
+            placeholder="Type to search a column header, then click to add",
+            help="Type to search the uploaded headers and click each one you want. "
+                 "Pick several, then save them to the vessel configuration to keep them."
+        )
+
+        if additional_columns and st.button("💾 Add selected columns to vessel configuration"):
+            updated_columns = vessel_columns + [
+                column for column in additional_columns if column not in vessel_columns
+            ]
+            if st.session_state.config_manager.update_vessel_columns(selected_vessel, updated_columns):
+                st.session_state.processing_flash = (
+                    f"Added {', '.join(additional_columns)} to {selected_vessel} configuration."
+                )
+                st.rerun()
+            else:
+                st.error("Failed to update vessel configuration")
+
+        st.divider()
+        st.write(f"**Columns in {selected_vessel} configuration**")
+        for index, column in enumerate(vessel_columns):
+            name_col, remove_col = st.columns([6, 1])
+            present = "in this sheet" if column in uploaded_columns else "⚠️ not in this sheet"
+            name_col.write(f"• {column} — {present}")
+            if remove_col.button(
+                "🗑 Remove",
+                key=f"remove_column_{index}",
+                help=f"Remove '{column}' from {selected_vessel}"
+            ):
+                if len(vessel_columns) <= 1:
+                    st.error("A vessel type needs at least one column.")
+                elif st.session_state.config_manager.update_vessel_columns(
+                    selected_vessel,
+                    [existing for existing in vessel_columns if existing != column]
+                ):
+                    st.session_state.processing_flash = (
+                        f"Removed '{column}' from {selected_vessel} configuration."
+                    )
+                    st.rerun()
+                else:
+                    st.error("Failed to update vessel configuration")
+
+
 def data_processing_page():
     """Main data processing interface"""
     st.header("Data Processing")
@@ -247,67 +304,14 @@ def data_processing_page():
             if missing_columns:
                 st.warning(f"⚠️ Missing columns for {selected_vessel}: {', '.join(missing_columns)}")
 
-            flash = st.session_state.pop("processing_flash", None)
-            if flash:
-                st.success(flash)
-
-            # Column setup for this sheet: add extra headers, remove configured ones.
-            with st.expander("🔍 Column Setup", expanded=bool(unmapped_columns)):
-                if unmapped_columns:
-                    st.info(f"Found {len(unmapped_columns)} columns not mapped for {selected_vessel}")
-                else:
-                    st.caption("Every header in this sheet is already in the vessel configuration.")
-
-                additional_columns = st.multiselect(
-                    "Select additional columns to include:",
-                    unmapped_columns,
-                    placeholder="Type to search a column header, then click to add",
-                    help="Type to search the uploaded headers and click each one you want. "
-                         "Pick several, then save them to the vessel configuration to keep them."
-                )
-
-                if additional_columns and st.button("💾 Add selected columns to vessel configuration"):
-                    updated_columns = vessel_columns + [
-                        column for column in additional_columns if column not in vessel_columns
-                    ]
-                    if st.session_state.config_manager.update_vessel_columns(selected_vessel, updated_columns):
-                        st.session_state.processing_flash = (
-                            f"Added {', '.join(additional_columns)} to {selected_vessel} configuration."
-                        )
-                        st.rerun()
-                    else:
-                        st.error("Failed to update vessel configuration")
-
-                st.divider()
-                st.write(f"**Columns in {selected_vessel} configuration**")
-                for index, column in enumerate(vessel_columns):
-                    name_col, remove_col = st.columns([6, 1])
-                    present = "in this sheet" if column in uploaded_columns else "⚠️ not in this sheet"
-                    name_col.write(f"• {column} — {present}")
-                    if remove_col.button(
-                        "🗑 Remove",
-                        key=f"remove_column_{index}",
-                        help=f"Remove '{column}' from {selected_vessel}"
-                    ):
-                        if len(vessel_columns) <= 1:
-                            st.error("A vessel type needs at least one column.")
-                        elif st.session_state.config_manager.update_vessel_columns(
-                            selected_vessel,
-                            [existing for existing in vessel_columns if existing != column]
-                        ):
-                            st.session_state.processing_flash = (
-                                f"Removed '{column}' from {selected_vessel} configuration."
-                            )
-                            st.rerun()
-                        else:
-                            st.error("Failed to update vessel configuration")
-            
             # Combine vessel columns with additional selected columns
+            additional_columns = []
             final_columns = vessel_columns + additional_columns
             available_final_columns = [col for col in final_columns if col in uploaded_columns]
             
             if not available_final_columns:
                 st.error("No matching columns found between uploaded file and vessel configuration.")
+                column_setup_section(selected_vessel, vessel_columns, uploaded_columns, unmapped_columns)
                 return
             
             # Process all selected sheets
@@ -324,6 +328,7 @@ def data_processing_page():
             
             if not processed_sheets:
                 st.error("No data could be processed from the selected sheets.")
+                column_setup_section(selected_vessel, vessel_columns, uploaded_columns, unmapped_columns)
                 return
             
             # Display processed data (show each sheet in a tab)
@@ -371,7 +376,10 @@ def data_processing_page():
                     mime="text/csv",
                     use_container_width=True
                 )
-        
+
+            # Column Setup is the last section on the page, under the processed preview.
+            column_setup_section(selected_vessel, vessel_columns, uploaded_columns, unmapped_columns)
+
         except Exception as e:
             st.error(f"Error reading uploaded file: {e}")
 
