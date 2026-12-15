@@ -95,18 +95,45 @@ def column_setup_section(selected_vessel, vessel_columns, uploaded_columns, unma
     if flash:
         st.success(flash)
 
+    # Clear the picks and the search once the columns have been saved.
+    if st.session_state.pop("reset_column_picks", False):
+        st.session_state.column_picks = []
+        st.session_state.column_search = ""
+        st.session_state.column_search_box = ""
+
     with st.expander("🔍 Column Setup", expanded=bool(unmapped_columns)):
         if unmapped_columns:
             st.info(f"Found {len(unmapped_columns)} columns not mapped for {selected_vessel}")
         else:
             st.caption("Every header in this sheet is already in the vessel configuration.")
 
+        # Filter once, then the dropdown below keeps only the matches so several columns
+        # can be picked in one go without retyping the search for each one.
+        with st.form("column_search_form"):
+            search_col, button_col = st.columns([4, 1], vertical_alignment="bottom")
+            search_col.text_input(
+                "Search column headers",
+                key="column_search_box",
+                placeholder="Type part of a header, e.g. ULSMDO"
+            )
+            if button_col.form_submit_button("🔎 Filter"):
+                st.session_state.column_search = st.session_state.column_search_box
+
+        query = st.session_state.get("column_search", "").strip().lower()
+        matches = [column for column in unmapped_columns if query in column.lower()] if query else list(unmapped_columns)
+        if query and not matches:
+            st.caption(f"No unmapped column matches “{query}”.")
+        picked = st.session_state.get("column_picks", [])
+        # Keep earlier picks in the options so a new search never drops them.
+        options = matches + [column for column in picked if column not in matches]
+
         additional_columns = st.multiselect(
             "Select additional columns to include:",
-            unmapped_columns,
-            placeholder="Type to search a column header, then click to add",
-            help="Type to search the uploaded headers and click each one you want. "
-                 "Pick several, then save them to the vessel configuration to keep them."
+            options,
+            key="column_picks",
+            placeholder="Click each matching column you want",
+            help="Search once above, then click as many matching columns as you like — "
+                 "the list stays filtered, so there is no need to retype for every column."
         )
 
         if additional_columns and st.button("💾 Add selected columns to vessel configuration"):
@@ -117,6 +144,7 @@ def column_setup_section(selected_vessel, vessel_columns, uploaded_columns, unma
                 st.session_state.processing_flash = (
                     f"Added {', '.join(additional_columns)} to {selected_vessel} configuration."
                 )
+                st.session_state.reset_column_picks = True
                 st.rerun()
             else:
                 st.error("Failed to update vessel configuration")
