@@ -95,11 +95,12 @@ def column_setup_section(selected_vessel, vessel_columns, uploaded_columns, unma
     if flash:
         st.success(flash)
 
-    # Clear the picks and the search once the columns have been saved.
+    # Clear the picks, the search and the delete selection after a change is saved.
     if st.session_state.pop("reset_column_picks", False):
         st.session_state.column_picks = []
         st.session_state.column_search = ""
         st.session_state.column_search_box = ""
+        st.session_state.columns_to_delete = []
 
     with st.expander("🔍 Column Setup", expanded=bool(unmapped_columns)):
         if unmapped_columns:
@@ -151,27 +152,29 @@ def column_setup_section(selected_vessel, vessel_columns, uploaded_columns, unma
 
         st.divider()
         st.write(f"**Columns in {selected_vessel} configuration**")
-        for index, column in enumerate(vessel_columns):
-            name_col, remove_col = st.columns([6, 1])
+        for column in vessel_columns:
             present = "in this sheet" if column in uploaded_columns else "⚠️ not in this sheet"
-            name_col.write(f"• {column} — {present}")
-            if remove_col.button(
-                "🗑 Remove",
-                key=f"remove_column_{index}",
-                help=f"Remove '{column}' from {selected_vessel}"
-            ):
-                if len(vessel_columns) <= 1:
-                    st.error("A vessel type needs at least one column.")
-                elif st.session_state.config_manager.update_vessel_columns(
-                    selected_vessel,
-                    [existing for existing in vessel_columns if existing != column]
-                ):
-                    st.session_state.processing_flash = (
-                        f"Removed '{column}' from {selected_vessel} configuration."
-                    )
-                    st.rerun()
-                else:
-                    st.error("Failed to update vessel configuration")
+            st.write(f"• {column} — {present}")
+
+        columns_to_delete = st.multiselect(
+            "Select columns to delete",
+            vessel_columns,
+            key="columns_to_delete",
+            placeholder="Tick the columns you want to delete"
+        )
+
+        if columns_to_delete and st.button("🗑 Delete selected columns"):
+            remaining = [column for column in vessel_columns if column not in columns_to_delete]
+            if not remaining:
+                st.error("A vessel type needs at least one column.")
+            elif st.session_state.config_manager.update_vessel_columns(selected_vessel, remaining):
+                st.session_state.processing_flash = (
+                    f"Removed {', '.join(columns_to_delete)} from {selected_vessel} configuration."
+                )
+                st.session_state.reset_column_picks = True
+                st.rerun()
+            else:
+                st.error("Failed to update vessel configuration")
 
 
 def data_processing_page():
@@ -332,8 +335,12 @@ def data_processing_page():
             if missing_columns:
                 st.warning(f"⚠️ Missing columns for {selected_vessel}: {', '.join(missing_columns)}")
 
-            # Combine vessel columns with additional selected columns
-            additional_columns = []
+            # Columns ticked in Column Setup are included in this run's preview and download.
+            additional_columns = [
+                column
+                for column in st.session_state.get("column_picks", [])
+                if column in uploaded_columns and column not in vessel_columns
+            ]
             final_columns = vessel_columns + additional_columns
             available_final_columns = [col for col in final_columns if col in uploaded_columns]
             

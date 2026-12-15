@@ -191,12 +191,8 @@
         "ME1-VLS HFO-Consumption",
         "AE1-VLS HFO-Consumption",
         "Boiler1-VLS HFO-Consumption",
-        "ME1-ULS MGO-Consumption",
-        "AE1-ULS MGO-Consumption",
-        "Boiler1-ULS MGO-Consumption",
         "HS HFO-ROB",
-        "VLS HFO-ROB",
-        "ULS MGO-ROB"
+        "VLS HFO-ROB"
       ]
     }
   }
